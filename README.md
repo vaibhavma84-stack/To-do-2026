@@ -32,9 +32,34 @@ websites you haven't visited in a while, but not for apps added to the Home Scre
   a separate **Deadline**, and an optional **Repeat**.
 - A checked-off to-do stays in place until you leave the list, then moves to the Logbook.
 - Completing a repeating to-do schedules the next one.
+- A repeat can keep to its schedule, or count from the day you complete it.
 - Tap a tag at the top of a list to show only to-dos with that tag.
 - **Quick Find** (top of the main screen) searches titles, notes, checklists, tags,
   projects and areas.
+
+### Gestures
+
+| Do this | To |
+|---|---|
+| Hold a to-do, then drag | Reorder it. Drag it under another heading, into This Evening, or onto another day in Upcoming to move it there |
+| Hold a project on the main screen, then drag | Reorder it, or move it into another area |
+| Swipe a to-do right | Complete it |
+| Swipe a to-do left | Choose its When date |
+| Swipe a to-do far left | Delete it (Undo appears) |
+| **Select** (top right of a list) | Pick several to-dos, then schedule, move, tag, complete or delete them together |
+
+### Reminders
+
+Give a to-do a **Reminder** time in its details. It goes off on the to-do's When date.
+
+- **While the app is open** you get a notification. Allow notifications in Settings, which
+  also puts today's count on the app icon. This needs iOS 16.4 or later and the app added
+  to the Home Screen.
+- **When the app is closed**, iPhone doesn't let a web app alert you. Send reminders to
+  Apple Calendar instead: **Add to Calendar** in a to-do's ••• menu, or Settings →
+  **Send reminders & deadlines to Apple Calendar**. Reminders become events with an alert.
+  Deadlines become all-day events with alerts at 9 am the day before and on the day.
+  Repeating to-dos repeat in Calendar too.
 
 ### Typing dates in a new to-do
 
@@ -68,5 +93,7 @@ npm test                      # unit tests (Node 20+)
 | `js/views.js` | What each list shows (pure functions) |
 | `js/store.js` | The data and every change to it, saved to `localStorage` |
 | `js/dates.js` | Date arithmetic, labels, and quick-entry parsing |
+| `js/gestures.js` | Hold-and-drag reordering and swipe actions |
+| `js/ics.js` | Calendar files for reminders and deadlines |
 | `sw.js` | Offline copy of the app. Bump `VERSION` when files change |
 | `tools/make_icons.py` | Draws the app icons |

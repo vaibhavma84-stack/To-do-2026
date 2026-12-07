@@ -1,6 +1,8 @@
 import { Store, uid } from './store.js';
 import * as V from './views.js';
 import * as D from './dates.js';
+import { buildICS } from './ics.js';
+import { setupGestures } from './gestures.js';
 
 // ---------- setup ----------
 
@@ -10,7 +12,8 @@ function safeStorage() {
 }
 
 const store = new Store(safeStorage());
-const S = { route: parseHash(), keep: new Set(), tag: null, showLogged: false };
+// sel: a Set of selected to-do ids while in Select mode, otherwise null.
+const S = { route: parseHash(), keep: new Set(), tag: null, showLogged: false, sel: null };
 const main = document.getElementById('main');
 const fab = document.getElementById('fab');
 const ctx = () => ({ today: store.today(), keep: S.keep });
@@ -63,8 +66,12 @@ const ICONS = {
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   upload: '<path d="M12 15V4M7 9l5-5 5 5M5 20h14"/>',
   share: '<path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5v10h14V11h-1"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
+  select: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.5 9.5"/>',
 };
 const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function autosize(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
 
@@ -255,7 +262,7 @@ function pickDeadline(value, onPick) {
   });
 }
 
-function pickTags(current, onChange) {
+function pickTags(current, onChange, { onDone, title = 'Tags' } = {}) {
   const sel = new Set(current);
   const listHTML = () => {
     const tags = data().tags.slice().sort((a, b) => a.localeCompare(b));
@@ -265,7 +272,8 @@ function pickTags(current, onChange) {
   };
   openSheet({
     cls: 'picker',
-    html: `<div class="sheet-bar"><span class="sheet-title left">Tags</span><button type="button" class="text-btn strong" data-x="1">Done</button></div>
+    onClose: () => onDone && onDone([...sel]),
+    html: `<div class="sheet-bar"><span class="sheet-title left">${esc(title)}</span><button type="button" class="text-btn strong" data-x="1">Done</button></div>
       <div class="pick-list tag-list">${listHTML()}</div>
       <div class="new-tag"><input type="text" placeholder="New tag" enterkeyhint="done" autocomplete="off"><button type="button" class="text-btn strong" data-add="1">Add</button></div>`,
     mount: (el, sh) => {
@@ -277,7 +285,7 @@ function pickTags(current, onChange) {
         store.registerTags([name]);
         sel.add(name);
         input.value = '';
-        onChange([...sel]);
+        onChange && onChange([...sel]);
         list.innerHTML = listHTML();
       };
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
@@ -288,7 +296,7 @@ function pickTags(current, onChange) {
         if (!b) return;
         const t = b.dataset.tag;
         if (sel.has(t)) sel.delete(t); else sel.add(t);
-        onChange([...sel]);
+        onChange && onChange([...sel]);
         list.innerHTML = listHTML();
       });
     },
@@ -343,6 +351,8 @@ function pickRepeat(current, onPick) {
   ];
   const same = (a, b) => (!a && !b) || (a && b && a.unit === b.unit && +a.every === +b.every);
   const custom = current && !opts.some((o) => same(o.v, current));
+  let after = !!(current && current.after);
+  const afterHTML = () => `${icon(after ? 'select' : 'repeat', after ? 'sel-ic' : 'c-muted')}<span>Repeat after completion</span><span class="f-val muted">${after ? 'On' : 'Off'}</span>`;
   openSheet({
     cls: 'picker',
     html: `<div class="sheet-bar"><span class="sheet-title left">Repeat</span><button type="button" class="text-btn" data-x="1">Cancel</button></div>
@@ -352,18 +362,45 @@ function pickRepeat(current, onPick) {
         <select>${['day', 'week', 'month', 'year'].map((u) => `<option value="${u}" ${custom && current.unit === u ? 'selected' : ''}>${u}s</option>`).join('')}</select>
         <button type="button" class="text-btn strong" data-set="1">Set</button>
       </div>
-      <p class="hint pad">When you complete a repeating to-do, the next one is scheduled from its date.</p>`,
+      <div class="pick-list"><button type="button" class="pick-item" data-after="1">${afterHTML()}</button></div>
+      <p class="hint pad">Off: the next one keeps to the schedule (every Monday stays on Mondays). On: the next one is counted from the day you complete it.</p>`,
     mount: (el, sh) => el.addEventListener('click', (e) => {
       if (e.target.closest('[data-x]')) return sh.close();
+      const ab = e.target.closest('[data-after]');
+      if (ab) { after = !after; ab.innerHTML = afterHTML(); return; }
+      const withAfter = (v) => (v ? { ...v, after } : null);
       if (e.target.closest('[data-set]')) {
         const every = Math.max(1, parseInt(el.querySelector('input').value, 10) || 1);
         sh.close();
-        return onPick({ every, unit: el.querySelector('select').value });
+        return onPick(withAfter({ every, unit: el.querySelector('select').value }));
       }
       const b = e.target.closest('[data-i]');
       if (!b) return;
       sh.close();
-      onPick(opts[+b.dataset.i].v);
+      onPick(withAfter(opts[+b.dataset.i].v));
+    }),
+  });
+}
+
+function pickReminder(value, onPick) {
+  const presets = ['08:00', '09:00', '12:00', '15:00', '18:00', '20:00'];
+  openSheet({
+    cls: 'picker',
+    html: `<div class="sheet-bar"><span class="sheet-title left">Reminder</span><button type="button" class="text-btn" data-x="1">Cancel</button></div>
+      <div class="time-grid">${presets.map((p) => `<button type="button" class="chip ${p === value ? 'on' : ''}" data-t="${p}">${D.timeLabel(p)}</button>`).join('')}</div>
+      <div class="repeat-custom"><span>Time</span><input type="time" class="time-in" value="${value || '09:00'}"><button type="button" class="text-btn strong" data-set="1">Set</button></div>
+      ${value ? `<div class="pick-list"><button type="button" class="pick-item" data-clear="1">${icon('circleX', 'c-muted')}<span>Remove Reminder</span></button></div>` : ''}
+      <p class="hint pad">The reminder goes off on the to-do’s When date. iPhone only lets a web app alert you while it is open. To be alerted when it’s closed, use <b>Add to Calendar</b> in the to-do’s ••• menu, or Settings → Send to Apple Calendar.</p>`,
+    mount: (el, sh) => el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-x]')) return sh.close();
+      const p = e.target.closest('[data-t]');
+      if (p) { sh.close(); return onPick(p.dataset.t); }
+      if (e.target.closest('[data-clear]')) { sh.close(); return onPick(null); }
+      if (e.target.closest('[data-set]')) {
+        const v = el.querySelector('.time-in').value;
+        sh.close();
+        if (/^\d{2}:\d{2}/.test(v)) onPick(v.slice(0, 5));
+      }
     }),
   });
 }
@@ -410,14 +447,20 @@ function taskRow(t, o = {}) {
   if (!o.hideWhen) bits.push(whenChip(t, today));
   if (!o.hideList) { const ln = listLabel(t); if (ln) bits.push(`<span class="m-list">${esc(ln)}</span>`); }
   if (!o.deadlineMark) bits.push(deadlineChip(t, today));
+  if (t.reminder && D.isDate(t.when)) bits.push(`<span class="m-rem">${icon('bell')}${esc(D.timeLabel(t.reminder))}</span>`);
   if (t.repeat) bits.push(icon('repeat', 'm-ic'));
   if (t.checklist.length) bits.push(`<span class="m-cl">${icon('checklist')}${t.checklist.filter((c) => c.done).length}/${t.checklist.length}</span>`);
   if (t.notes.trim()) bits.push(icon('notes', 'm-ic'));
   for (const tag of t.tags) bits.push(`<span class="m-tag">${esc(tag)}</span>`);
   const meta = bits.filter(Boolean).join('');
-  const attr = o.trash ? `data-act="trashItem" data-kind="task" data-id="${t.id}"` : `data-task="${t.id}"`;
+  const selected = S.sel && S.sel.has(t.id);
+  const drag = o.drag && !o.trash && t.status === 'open' ? `data-drag="task" data-id="${t.id}"` : '';
+  const attr = o.trash ? `data-act="trashItem" data-kind="task" data-id="${t.id}"` : `data-task="${t.id}" ${drag}`;
   const check = o.trash ? `<span class="check ${t.status}"></span>` : `<button type="button" class="check ${t.status}" data-check="${t.id}" aria-label="${t.status === 'open' ? 'Complete' : 'Reopen'}"></button>`;
-  return `<div class="task ${t.status}" ${attr}>${check}<div class="tbody"><div class="ttitle">${esc(t.title) || '<span class="muted">New To-Do</span>'}</div>${meta ? `<div class="tmeta">${meta}</div>` : ''}</div></div>`;
+  const row = `<div class="task ${t.status} ${selected ? 'selected' : ''}" ${attr}>${check}<div class="tbody"><div class="ttitle">${esc(t.title) || '<span class="muted">New To-Do</span>'}</div>${meta ? `<div class="tmeta">${meta}</div>` : ''}</div>${S.sel && !o.trash ? (selected ? icon('select', 'sel-mark on') : '<span class="sel-mark off"></span>') : ''}</div>`;
+  if (o.trash || o.plain) return row;
+  // The wrapper holds what shows underneath while the row is swiped.
+  return `<div class="rw"><div class="swipe-bg" aria-hidden="true"><span class="sb-done">${icon('check')}</span><span class="sb-when">${icon('calendar')}</span><span class="sb-trash">${icon('trash')}</span></div>${row}</div>`;
 }
 
 function projectRow(p, o = {}) {
@@ -428,12 +471,24 @@ function projectRow(p, o = {}) {
   if (o.deadlineMark) bits.push(`<span class="m-dl">${icon('flag')}Deadline</span>`);
   else bits.push(deadlineChip(p, today));
   if (o.showArea && p.areaId) bits.push(`<span class="m-list">${esc(store.area(p.areaId)?.title || '')}</span>`);
-  const attr = o.trash ? `data-act="trashItem" data-kind="project" data-id="${p.id}"` : `data-go="project/${p.id}"`;
+  const attr = o.trash ? `data-act="trashItem" data-kind="project" data-id="${p.id}"`
+    : `data-go="project/${p.id}" ${o.drag ? `data-drag="project" data-id="${p.id}"` : ''}`;
   return `<div class="prow ${p.status}" ${attr}>${ring(p)}<div class="tbody"><div class="ttitle">${esc(p.title) || '<span class="muted">New Project</span>'}</div>${bits.join('') ? `<div class="tmeta">${bits.join('')}</div>` : ''}</div>${o.count !== false && pr.open ? `<span class="count">${pr.open}</span>` : ''}</div>`;
 }
 
 const filterT = (list) => (S.tag ? list.filter((t) => t.tags.includes(S.tag)) : list);
-const list = (tasks, o) => (tasks.length ? `<div class="tlist">${tasks.map((t) => taskRow(t, o)).join('')}</div>` : '');
+
+// A list of to-do rows. With a zone, it is also a drop target for dragging:
+// zone = { group, patch, id } (see gestures.js).
+function list(tasks, o = {}, zone = null) {
+  if (!zone) return tasks.length ? `<div class="tlist">${tasks.map((t) => taskRow(t, o)).join('')}</div>` : '';
+  const attrs = `class="tlist dz" data-kind="task" data-group="${esc(zone.group)}" data-patch="${esc(JSON.stringify(zone.patch || {}))}"${zone.id ? ` id="${zone.id}"` : ''}`;
+  return `<div ${attrs}>${tasks.map((t) => taskRow(t, { ...o, drag: true })).join('')}</div>`;
+}
+
+function projectZone(projects, group, patch, o = {}) {
+  return `<div class="tlist dz pz" data-kind="project" data-group="${esc(group)}" data-patch="${esc(JSON.stringify(patch))}">${projects.map((p) => projectRow(p, { ...o, drag: true })).join('')}</div>`;
+}
 
 function tagBar(tasks) {
   const tags = [...new Set(tasks.flatMap((t) => t.tags))].sort((a, b) => a.localeCompare(b));
@@ -442,25 +497,43 @@ function tagBar(tasks) {
   return `<div class="tagbar">${['', ...tags].map((t) => `<button type="button" class="chip ${S.tag === t || (!S.tag && !t) ? 'on' : ''}" data-act="tag" data-tag="${esc(t)}">${t ? esc(t) : 'All'}</button>`).join('')}</div>`;
 }
 
+// Views whose to-dos can be selected together.
+const SELECTABLE = ['inbox', 'today', 'upcoming', 'anytime', 'someday', 'project', 'area'];
+
 function topbar(back = '', right = '') {
+  if (S.sel) {
+    const n = S.sel.size;
+    return `<header class="topbar selecting"><span class="sel-count">${n ? `${n} selected` : 'Tap to-dos to select'}</span><div class="spacer"></div><button type="button" class="text-btn strong" data-act="selectDone">Done</button></header>`;
+  }
   const label = back.startsWith('area/') ? store.area(back.split('/')[1])?.title || 'Back' : 'Lists';
-  return `<header class="topbar"><button type="button" class="back-btn" data-go="${back}">${icon('back')}<span>${esc(label)}</span></button><div class="spacer"></div>${right}</header>`;
+  const select = SELECTABLE.includes(S.route.view) ? `<button type="button" class="text-btn" data-act="selectStart">Select</button>` : '';
+  return `<header class="topbar"><button type="button" class="back-btn" data-go="${back}">${icon('back')}<span>${esc(label)}</span></button><div class="spacer"></div>${select}${right}</header>`;
+}
+
+function selectBar() {
+  if (!S.sel) return '';
+  const off = S.sel.size ? '' : 'disabled';
+  const b = (act, ic, label, cls = '') => `<button type="button" class="${cls}" data-act="${act}" ${off}>${icon(ic)}<span>${label}</span></button>`;
+  return `<div class="selbar">${b('bulkWhen', 'calendar', 'When')}${b('bulkMove', 'move', 'Move')}${b('bulkTags', 'tag', 'Tags')}${b('bulkDone', 'check', 'Complete')}${b('bulkTrash', 'trash', 'Delete', 'danger')}</div>`;
 }
 
 const viewTitle = (v) => `<h1 class="vtitle">${icon(VIEWS[v].icon, 'c-' + v)}<span>${VIEWS[v].title}</span></h1>`;
 const empty = (ic, title, text = '') => `<div class="empty">${icon(ic)}<div class="empty-title">${esc(title)}</div>${text ? `<div class="empty-text">${esc(text)}</div>` : ''}</div>`;
 
+// Each group is its own drop zone: dragging here only reorders.
 function groupsHTML(g, o = {}) {
-  let h = list(filterT(g.loose), o);
+  const v = S.route.view;
+  const zl = (tasks, key, opts) => (tasks.length ? list(tasks, opts, { group: `${v}-${key}` }) : '');
+  let h = zl(filterT(g.loose), 'loose', o);
   const projectBlock = (pg) => {
     const ts = filterT(pg.tasks);
     if (S.tag && !ts.length) return '';
-    return `<div class="group-head proj" data-go="project/${pg.project.id}">${ring(pg.project)}<span>${esc(pg.project.title) || 'New Project'}</span>${icon('chevron', 'chev')}</div>${list(ts, { ...o, hideList: true })}`;
+    return `<div class="group-head proj" data-go="project/${pg.project.id}">${ring(pg.project)}<span>${esc(pg.project.title) || 'New Project'}</span>${icon('chevron', 'chev')}</div>${zl(ts, 'p' + pg.project.id, { ...o, hideList: true })}`;
   };
   for (const pg of g.projects) h += projectBlock(pg);
   for (const ag of g.areas) {
     const ts = filterT(ag.tasks);
-    const inner = list(ts, { ...o, hideList: true }) + ag.projects.map(projectBlock).join('');
+    const inner = zl(ts, 'a' + ag.area.id, { ...o, hideList: true }) + ag.projects.map(projectBlock).join('');
     if (S.tag && !inner) continue;
     h += `<div class="group-head area" data-go="area/${ag.area.id}">${icon('area', 'c-area')}<span>${esc(ag.area.title)}</span>${icon('chevron', 'chev')}</div>${inner}`;
   }
@@ -478,10 +551,11 @@ function homeView() {
   const row = (v, count = 0, red = 0) => `<a class="vrow" data-go="${v}">${icon(VIEWS[v].icon, 'c-' + v)}<span class="vrow-title">${VIEWS[v].title}</span>${red ? `<span class="badge">${red}</span>` : ''}${count ? `<span class="count">${count}</span>` : ''}</a>`;
   const projects = V.sidebarProjects(d);
   const areaIds = new Set(d.areas.map((a) => a.id));
-  let lists = projects.filter((p) => !areaIds.has(p.areaId)).map((p) => projectRow(p)).join('');
+  const loose = projects.filter((p) => !areaIds.has(p.areaId));
+  let lists = loose.length || d.areas.length ? projectZone(loose, 'home', { areaId: null }) : '';
   for (const a of d.areas.slice().sort((x, y) => x.order - y.order)) {
     lists += `<a class="arow" data-go="area/${a.id}">${icon('area', 'c-area')}<span>${esc(a.title)}</span></a>`;
-    lists += projects.filter((p) => p.areaId === a.id).map((p) => projectRow(p)).join('');
+    lists += projectZone(projects.filter((p) => p.areaId === a.id), 'home', { areaId: a.id });
   }
   return `<header class="home-top"><button type="button" class="search-pill" data-act="search">${icon('search')}<span>Quick Find</span></button><button type="button" class="icon-btn" data-go="settings" aria-label="Settings">${icon('sliders')}</button></header>
     ${installHint()}
@@ -502,7 +576,7 @@ function installHint() {
 function inboxView() {
   const ts = V.inboxTasks(data(), ctx());
   return topbar() + viewTitle('inbox') + tagBar(ts)
-    + (ts.length ? list(filterT(ts)) : empty('inbox', 'Inbox is clear', 'New to-dos land here until you give them a date or a list.'));
+    + (ts.length ? list(filterT(ts), {}, { group: 'inbox' }) : empty('inbox', 'Inbox is clear', 'New to-dos land here until you give them a date or a list.'));
 }
 
 function todayView() {
@@ -513,8 +587,9 @@ function todayView() {
   if (!all.length && !projects.length) return topbar() + viewTitle('today') + empty('sun', 'Nothing for today', 'Enjoy the free time, or plan something from Anytime.');
   return topbar() + viewTitle('today') + tagBar(all)
     + (projects.length ? `<div class="tlist">${projects.map((p) => projectRow(p)).join('')}</div>` : '')
-    + list(filterT(day), { hideWhen: true })
-    + (evening.length ? `<h2 class="section evening">${icon('moon', 'c-evening')}This Evening</h2>${list(filterT(evening), { hideWhen: true })}` : '');
+    + list(filterT(day), { hideWhen: true }, { group: 'today', patch: { evening: false } })
+    // The evening section is always there to drop into while dragging, and hidden when empty otherwise.
+    + `<div class="evening-wrap ${evening.length ? '' : 'is-empty'}"><h2 class="section evening" data-zone-for="z-evening">${icon('moon', 'c-evening')}This Evening</h2>${list(filterT(evening), { hideWhen: true }, { group: 'today', patch: { evening: true, when: c.today }, id: 'z-evening' })}</div>`;
 }
 
 function upcomingView() {
@@ -523,14 +598,17 @@ function upcomingView() {
   let h = '';
   for (const g of groups) {
     const items = g.items.filter((it) => it.type === 'project' || !S.tag || it.task.tags.includes(S.tag));
-    const rows = items.map((it) => (it.type === 'project'
+    const rowsOf = (drag) => items.map((it) => (it.type === 'project'
       ? projectRow(it.project, { deadlineMark: it.kind === 'deadline', date: g.kind === 'month' ? it.date : null })
-      : taskRow(it.task, { hideWhen: true, deadlineMark: it.kind === 'deadline', date: g.kind === 'month' ? it.date : null }))).join('');
+      : taskRow(it.task, { hideWhen: true, drag: drag && it.kind === 'when', deadlineMark: it.kind === 'deadline', date: g.kind === 'month' ? it.date : null }))).join('');
     if (g.kind === 'day') {
+      // Dropping a to-do on another day reschedules it to that day.
       const dd = D.parse(g.date);
       const name = D.diffDays(today, g.date) === 1 ? 'Tomorrow' : D.WEEKDAYS[dd.getDay()];
-      h += `<div class="day-head"><span class="day-num">${dd.getDate()}</span><span class="day-name">${name}</span></div>${rows ? `<div class="tlist">${rows}</div>` : ''}`;
-    } else if (rows) {
+      h += `<div class="day-head" data-zone-for="z-${g.date}"><span class="day-num">${dd.getDate()}</span><span class="day-name">${name}</span></div>
+        <div class="tlist dz day-zone" id="z-${g.date}" data-kind="task" data-group="upcoming" data-patch="${esc(JSON.stringify({ when: g.date, evening: false }))}">${rowsOf(true)}</div>`;
+    } else if (items.length) {
+      const rows = rowsOf(false);
       const [y, m] = g.month.split('-').map(Number);
       const label = g.month === today.slice(0, 7) ? `Rest of ${D.MONTHS[m - 1]}` : D.MONTHS[m - 1] + (y !== +today.slice(0, 4) ? ` ${y}` : '');
       h += `<div class="month-head">${label}</div><div class="tlist">${rows}</div>`;
@@ -585,9 +663,10 @@ function projectView(id) {
     ${chips ? `<div class="tmeta pchips">${chips}</div>` : ''}
     <div class="pnotes" data-act="projNotes" data-id="${p.id}">${p.notes ? esc(p.notes) : '<span class="muted">Notes</span>'}</div></div>`;
   if (p.status !== 'open') h += `<div class="banner">${p.status === 'done' ? 'Completed' : 'Canceled'} project. <button type="button" class="text-btn strong" data-act="projReopen" data-id="${p.id}">Reopen</button></div>`;
-  h += tagBar(pc.open) + list(filterT(pc.loose), { hideList: true });
+  // The project's loose to-dos and each heading are drop zones, so dragging moves to-dos between headings.
+  h += tagBar(pc.open) + list(filterT(pc.loose), { hideList: true }, { group: 'project', patch: { headingId: null } });
   for (const g of pc.headings) {
-    h += `<div class="heading" data-act="headingMenu" data-pid="${p.id}" data-hid="${g.heading.id}"><span>${esc(g.heading.title) || 'Heading'}</span>${icon('more')}</div>${list(filterT(g.tasks), { hideList: true })}`;
+    h += `<div class="heading" data-act="headingMenu" data-pid="${p.id}" data-hid="${g.heading.id}" data-zone-for="z-${g.heading.id}"><span>${esc(g.heading.title) || 'Heading'}</span>${icon('more')}</div>${list(filterT(g.tasks), { hideList: true }, { group: 'project', patch: { headingId: g.heading.id }, id: 'z-' + g.heading.id })}`;
   }
   if (!pc.open.length && p.status === 'open') h += `<div class="empty small"><div class="empty-text">No to-dos yet. Tap + to add one.</div></div>`;
   if (pc.done.length) {
@@ -604,8 +683,8 @@ function areaView(id) {
   return topbar('', `<button type="button" class="icon-btn" data-act="areaMenu" data-id="${a.id}" aria-label="Area actions">${icon('more')}</button>`)
     + `<h1 class="vtitle" data-act="areaRename" data-id="${a.id}">${icon('area', 'c-area')}<span>${esc(a.title)}</span></h1>`
     + tagBar(ac.tasks)
-    + (ac.projects.length ? `<div class="tlist">${ac.projects.map((p) => projectRow(p)).join('')}</div>` : '')
-    + list(filterT(ac.tasks), { hideList: true })
+    + (ac.projects.length ? projectZone(ac.projects, 'area-projects', {}) : '')
+    + list(filterT(ac.tasks), { hideList: true }, { group: 'area-tasks' })
     + (!ac.projects.length && !ac.tasks.length ? empty('area', 'This area is empty', 'Add to-dos with +, or create a project in this area from the ••• menu.') : '');
 }
 
@@ -617,6 +696,12 @@ function settingsView() {
   return topbar() + `<h1 class="vtitle">${icon('sliders', 'c-muted')}<span>Settings</span></h1>
     <h2 class="section">Appearance</h2>
     <div class="segmented">${seg('system', 'Automatic')}${seg('light', 'Light')}${seg('dark', 'Dark')}</div>
+    <h2 class="section">Reminders</h2>
+    <div class="card">
+      ${notificationRow()}
+      <button type="button" class="srow" data-act="calendarAll">${icon('calendar', 'c-upcoming')}<span>Send reminders &amp; deadlines to Apple Calendar</span>${icon('chevron', 'chev')}</button>
+    </div>
+    <p class="hint">iPhone lets a web app show notifications only while it is open. Apple Calendar alerts you any time, so send your reminders there too. Each reminder becomes an event with an alert, and each deadline an all-day event with alerts at 9 am the day before and on the day. Send them again after you change dates. Calendar adds a new copy rather than updating the old one, so delete the old copy in Calendar.</p>
     <h2 class="section">Tags</h2>
     <div class="card">${tags.length ? tags.map((t) => `<button type="button" class="srow" data-act="tagMenu" data-tag="${esc(t)}">${icon('tag', 'c-muted')}<span>${esc(t)}</span>${icon('chevron', 'chev')}</button>`).join('') : '<div class="srow muted">No tags yet.</div>'}</div>
     <h2 class="section">Backup</h2>
@@ -627,7 +712,18 @@ function settingsView() {
     <p class="hint">Everything is stored only on this iPhone. Export a backup now and then, and save it to Files or iCloud Drive.</p>
     <h2 class="section">Data</h2>
     <div class="card"><button type="button" class="srow danger" data-act="eraseAll">${icon('trash')}<span>Erase all data</span></button></div>
-    <p class="hint">${d.tasks.length} to-dos · ${d.projects.length} projects · ${d.areas.length} areas<br>To-do 2026 · version 1.0</p>`;
+    <p class="hint">${plural(d.tasks.length, 'to-do')} · ${plural(d.projects.length, 'project')} · ${plural(d.areas.length, 'area')}<br>To-do 2026 · version 1.1</p>`;
+}
+
+function notificationRow() {
+  const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  if (!('Notification' in window)) {
+    return `<div class="srow">${icon('bell', 'c-muted')}<span>Notifications</span><span class="f-val muted">${standalone ? 'Needs iOS 16.4 or later' : 'Install the app first'}</span></div>`;
+  }
+  const p = Notification.permission;
+  if (p === 'granted') return `<div class="srow">${icon('bell', 'c-today')}<span>Notifications and app badge</span><span class="f-val muted">On</span></div>`;
+  if (p === 'denied') return `<div class="srow">${icon('bell', 'c-muted')}<span>Notifications</span><span class="f-val muted">Off in iPhone Settings</span></div>`;
+  return `<button type="button" class="srow" data-act="allowNotifications">${icon('bell', 'c-today')}<span>Allow notifications and app badge</span>${icon('chevron', 'chev')}</button>`;
 }
 
 // ---------- main render ----------
@@ -653,10 +749,19 @@ function render() {
     console.error(e);
     html = topbar() + `<div class="warn">Something went wrong: ${esc(e.message)}</div>`;
   }
-  main.innerHTML = html;
+  main.innerHTML = html + selectBar();
   main.dataset.view = r.view;
-  fab.hidden = ['logbook', 'trash', 'settings'].includes(r.view)
+  main.classList.toggle('selecting', !!S.sel);
+  fab.hidden = !!S.sel || ['logbook', 'trash', 'settings'].includes(r.view)
     || (r.view === 'project' && !store.project(r.id)) || (r.view === 'area' && !store.area(r.id));
+  updateBadge();
+}
+
+// The number on the Home Screen icon: to-dos for today (needs notification permission).
+function updateBadge() {
+  if (!('setAppBadge' in navigator) || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const n = V.counts(data(), store.today()).today;
+  (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
 
 function applyTheme() {
@@ -670,6 +775,8 @@ store.subscribe(render);
 window.addEventListener('hashchange', () => {
   S.route = parseHash();
   S.keep.clear();
+  S.sel = null;
+  stack.slice().forEach((s) => s.close());
   S.tag = null;
   S.showLogged = false;
   render();
@@ -710,6 +817,7 @@ function fieldsHTML(t) {
   const whenVal = !t.when ? '' : t.when === today && t.evening ? 'This Evening' : D.whenLabel(t.when, today);
   const whenIc = t.when === 'someday' ? 'box' : t.evening ? 'moon' : t.when && t.when <= today ? 'sun' : 'calendar';
   return f('when', whenIc, 'When', esc(whenVal), t.when && t.when !== 'someday' && t.when <= today ? (t.evening ? 'c-evening' : 'c-today') : 'c-muted')
+    + f('reminder', 'bell', 'Reminder', t.reminder && D.isDate(t.when) ? esc(D.timeLabel(t.reminder)) : '', t.reminder ? 'c-today' : 'c-muted')
     + f('deadline', 'flag', 'Deadline', t.deadline ? `<span class="${t.deadline <= today ? 'red' : ''}">${esc(D.shortDate(t.deadline, today))}</span>` : '', t.deadline ? 'c-upcoming' : 'c-muted')
     + f('list', 'list', 'List', esc(listLabel(t) || (V.isInbox(t) ? 'Inbox' : '')), 'c-muted')
     + f('tags', 'tag', 'Tags', t.tags.map((x) => `<span class="m-tag">${esc(x)}</span>`).join(' '), 'c-muted')
@@ -789,7 +897,15 @@ function bindEditor(el, id, sh) {
       b.className = `check big ${t().status}`;
     } else if (a === 'menu') taskMenu(id, sh);
     else if (a === 'when') pickWhen(t(), (when, evening) => { store.updateTask(id, { when, evening }); renderFields(); });
-    else if (a === 'deadline') pickDeadline(t().deadline, (deadline) => { store.updateTask(id, { deadline }); renderFields(); });
+    else if (a === 'reminder') {
+      pickReminder(t().reminder, (reminder) => {
+        // A reminder needs a day; without one it goes off today.
+        const when = D.isDate(t().when) ? t().when : store.today();
+        store.updateTask(id, reminder ? { reminder, when } : { reminder: null });
+        renderFields();
+        if (reminder) askForNotifications();
+      });
+    } else if (a === 'deadline') pickDeadline(t().deadline, (deadline) => { store.updateTask(id, { deadline }); renderFields(); });
     else if (a === 'tags') pickTags(t().tags, (tags) => { store.updateTask(id, { tags }); renderFields(); });
     else if (a === 'list') pickList(t(), (dest) => { store.updateTask(id, dest); renderFields(); });
     else if (a === 'repeat') pickRepeat(t().repeat, (repeat) => { store.updateTask(id, { repeat }); renderFields(); });
@@ -802,6 +918,7 @@ function taskMenu(id, sh) {
     t.status === 'canceled'
       ? { label: 'Reopen', icon: 'restore', fn: () => { setTaskStatus(id, 'open'); sh.refresh(editorHTML(store.task(id))); } }
       : { label: 'Mark as Canceled', icon: 'circleX', fn: () => { setTaskStatus(id, 'canceled'); sh.refresh(editorHTML(store.task(id))); } },
+    (t.deadline || (t.reminder && D.isDate(t.when))) && { label: 'Add to Calendar', icon: 'calendar', fn: () => sendToCalendar([t]) },
     { label: 'Duplicate', icon: 'copy', fn: () => { store.duplicateTask(id); toast('Duplicated'); } },
     { label: 'Move to Trash', icon: 'trash', danger: true, fn: () => { store.trashTask(id); sh.close(); toast('Moved to Trash', () => store.restoreTask(id)); } },
   ]);
@@ -980,17 +1097,18 @@ function trashItem(kind, id) {
 
 // ---------- backup ----------
 
-async function exportBackup() {
-  const name = `todo-2026-backup-${store.today()}.json`;
-  const blob = new Blob([JSON.stringify(store.data, null, 2)], { type: 'application/json' });
+// Hand a file to the iPhone share sheet (Save to Files, Calendar, ...), or download it.
+// Returns false if the person cancelled.
+async function shareFile(text, name, type) {
+  const blob = new Blob([text], { type });
   try {
-    const file = new File([blob], name, { type: 'application/json' });
+    const file = new File([blob], name, { type });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], title: name });
-      return;
+      return true;
     }
   } catch (e) {
-    if (e.name === 'AbortError') return;
+    if (e.name === 'AbortError') return false;
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -998,6 +1116,90 @@ async function exportBackup() {
   document.body.append(a);
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  return true;
+}
+
+function exportBackup() {
+  return shareFile(JSON.stringify(store.data, null, 2), `todo-2026-backup-${store.today()}.json`, 'application/json');
+}
+
+// ---------- reminders: Apple Calendar and in-app notifications ----------
+
+async function sendToCalendar(tasks) {
+  const today = store.today();
+  const items = tasks
+    .filter((t) => !t.trashed && t.status === 'open')
+    .map((t) => ({
+      // Only send what's still ahead: past deadlines and past reminder days are dropped.
+      task: { ...t, deadline: t.deadline && t.deadline >= today ? t.deadline : null, reminder: t.reminder && D.isDate(t.when) && (t.when >= today || t.repeat) ? t.reminder : null },
+      listName: listLabel(t),
+    }));
+  const r = buildICS(items);
+  if (!r) return toast('No upcoming reminders or deadlines to send');
+  const name = tasks.length === 1 ? `${(tasks[0].title || 'to-do').replace(/[^\w\- ]+/g, '').slice(0, 40) || 'to-do'}.ics` : `todo-2026-reminders-${today}.ics`;
+  if (await shareFile(r.ics, name, 'text/calendar')) {
+    toast(`${r.count} event${r.count === 1 ? '' : 's'} ready. Choose Calendar to add ${r.count === 1 ? 'it' : 'them'}.`);
+  }
+}
+
+function askForNotifications() {
+  if (!('Notification' in window) || Notification.permission !== 'default') return;
+  Notification.requestPermission().then(() => { render(); checkReminders(); }).catch(() => {});
+}
+
+const NOTIFIED_KEY = 'todo2026.notified';
+
+// Every so often while the app is open: alert for any reminder whose time has come.
+// One missed by more than an hour (the app was closed) is skipped quietly.
+async function checkReminders() {
+  const today = store.today();
+  const now = D.nowHM();
+  let seen;
+  try { seen = JSON.parse(localStorage.getItem(NOTIFIED_KEY) || '{}'); } catch { seen = {}; }
+  if (seen.date !== today) seen = { date: today, ids: [] };
+  const due = data().tasks.filter((t) => t.status === 'open' && !t.trashed && t.when === today
+    && t.reminder && t.reminder <= now && !seen.ids.includes(t.id));
+  if (!due.length) return;
+  const [nh, nm] = now.split(':').map(Number);
+  for (const t of due) {
+    seen.ids.push(t.id);
+    const [h, m] = t.reminder.split(':').map(Number);
+    if ((nh * 60 + nm) - (h * 60 + m) > 60) continue;
+    await notify(t);
+  }
+  try { localStorage.setItem(NOTIFIED_KEY, JSON.stringify(seen)); } catch { /* ignore */ }
+}
+
+async function notify(t) {
+  const body = [listLabel(t), t.notes.split('\n')[0]].filter(Boolean).join(' · ') || `Reminder · ${D.timeLabel(t.reminder)}`;
+  if ('Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification(t.title || 'To-do', { body, tag: t.id, icon: 'icons/icon-192.png', data: { id: t.id } });
+      return;
+    } catch { /* fall back to the in-app message */ }
+  }
+  toast(`Reminder: ${t.title}`);
+}
+
+setInterval(checkReminders, 20000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkReminders(); });
+
+// A tap on a notification opens that to-do.
+navigator.serviceWorker?.addEventListener('message', (e) => {
+  if (e.data && e.data.open && store.task(e.data.open)) openEditor(e.data.open);
+});
+
+// ---------- select mode ----------
+
+function selectedTasks() { return [...(S.sel || [])].map((id) => store.task(id)).filter(Boolean); }
+function endSelect() { S.sel = null; render(); }
+
+function bulkTrash() {
+  const ids = [...S.sel];
+  store.batch(() => ids.forEach((id) => store.trashTask(id)));
+  endSelect();
+  toast(`${ids.length} moved to Trash`, () => store.batch(() => ids.forEach((id) => store.restoreTask(id))));
 }
 
 async function importBackup(file) {
@@ -1033,6 +1235,39 @@ const actions = {
   dismissInstall: () => store.setSetting('installHintDismissed', true),
   theme: (b) => { store.setSetting('theme', b.dataset.v); applyTheme(); },
   export: () => exportBackup(),
+  calendarAll: () => sendToCalendar(data().tasks),
+  allowNotifications: () => askForNotifications(),
+  selectStart: () => { S.sel = new Set(); render(); },
+  selectDone: () => endSelect(),
+  bulkWhen: () => pickWhen({ when: null }, (when, evening) => {
+    const ts = selectedTasks();
+    store.batch(() => ts.forEach((t) => store.updateTask(t.id, { when, evening })));
+    endSelect();
+    toast(`${ts.length} rescheduled`);
+  }),
+  bulkMove: () => pickList({}, (dest) => {
+    const ts = selectedTasks();
+    store.batch(() => ts.forEach((t) => store.updateTask(t.id, dest)));
+    endSelect();
+    toast(`${ts.length} moved`);
+  }),
+  bulkTags: () => pickTags([], null, {
+    title: 'Add Tags',
+    onDone: (tags) => {
+      if (!tags.length) return;
+      const ts = selectedTasks();
+      store.batch(() => ts.forEach((t) => store.updateTask(t.id, { tags: [...t.tags, ...tags] })));
+      endSelect();
+      toast(`Tagged ${ts.length}`);
+    },
+  }),
+  bulkDone: () => {
+    const ts = selectedTasks();
+    store.batch(() => ts.forEach((t) => { if (t.status === 'open') { store.setStatus(t.id, 'done'); S.keep.add(t.id); } }));
+    endSelect();
+    toast(`${ts.length} completed`, () => store.batch(() => ts.forEach((t) => store.setStatus(t.id, 'open'))));
+  },
+  bulkTrash: () => bulkTrash(),
   eraseAll: () => confirmSheet('Erase all to-dos, projects and areas from this phone? This cannot be undone.', 'Erase Everything', () => { store.replaceAll({}); applyTheme(); go(''); }),
   tagMenu: (b) => {
     const tag = b.dataset.tag;
@@ -1044,6 +1279,19 @@ const actions = {
 };
 
 main.addEventListener('click', (e) => {
+  if (S.sel) {
+    // In Select mode a tap on a to-do selects it; the bar's buttons and Done still work.
+    const row = e.target.closest('[data-task]');
+    if (row) {
+      const id = row.dataset.task;
+      if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id);
+      render();
+      return;
+    }
+    const b = e.target.closest('[data-act]');
+    if (b && !b.disabled && actions[b.dataset.act]) actions[b.dataset.act](b, e);
+    return;
+  }
   const a = e.target.closest('[data-check],[data-task],[data-go],[data-act]');
   if (!a || a.tagName === 'INPUT') return;
   if (a.dataset.check) {
@@ -1062,6 +1310,21 @@ main.addEventListener('change', (e) => {
 });
 
 fab.addEventListener('click', () => newTask(defaultsForRoute()));
+
+setupGestures(main, {
+  enabled: () => !S.sel && !stack.length,
+  onSwipe: (action, id) => {
+    const t = store.task(id);
+    if (!t) return;
+    if (action === 'complete') setTaskStatus(id, t.status === 'open' ? 'done' : 'open');
+    else if (action === 'when') pickWhen(t, (when, evening) => { store.updateTask(id, { when, evening }); toast(`Moved to ${when ? D.whenLabel(when, store.today()) : 'no date'}`); });
+    else if (action === 'trash') { store.trashTask(id); toast('Moved to Trash', () => store.restoreTask(id)); }
+  },
+  onDrop: ({ kind, id, prevId, nextId, patch }) => {
+    if (kind === 'task') store.moveTask(id, prevId, nextId, patch);
+    else store.moveProject(id, prevId, nextId, patch);
+  },
+});
 
 // ---------- start ----------
 

@@ -357,3 +357,59 @@ button.cal-day:active { background: var(--bg2); }
 .search-bar input { flex: 1; border: 0; outline: 0; background: transparent; padding: 10px 0; -webkit-appearance: none; }
 .search-bar .text-btn { padding-right: 10px; }
 .search-results .srow { border-radius: 10px; }
+
+/* ---------- swipe, drag, select ---------- */
+
+.rw { position: relative; border-radius: 10px; overflow: hidden; }
+.rw > .task { position: relative; z-index: 1; background: var(--bg); touch-action: pan-y; }
+.task, .prow, .arow { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.prow[data-drag] { touch-action: pan-y; }
+.swipe-bg {
+  position: absolute; inset: 0; display: none; align-items: center; justify-content: space-between;
+  padding: 0 20px; color: #fff; background: var(--text3); border-radius: 10px;
+}
+.rw.swiping .swipe-bg { display: flex; }
+.swipe-bg .ic { width: 24px; height: 24px; stroke-width: 2.4; }
+.swipe-bg span { display: none; }
+.rw[data-swipe="right"] .sb-done, .rw[data-swipe="complete"] .sb-done { display: block; }
+.rw[data-swipe="left"] .sb-when, .rw[data-swipe="when"] .sb-when { display: block; margin-left: auto; }
+.rw[data-swipe="trash"] .sb-trash { display: block; margin-left: auto; }
+.rw[data-swipe="complete"] .swipe-bg { background: var(--c-logbook); }
+.rw[data-swipe="when"] .swipe-bg { background: var(--c-today); }
+.rw[data-swipe="trash"] .swipe-bg { background: var(--red); }
+
+.drag-ghost {
+  position: fixed; z-index: 60; pointer-events: none; background: var(--bg); border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22); transform: scale(1.02); opacity: 0.96;
+}
+.drag-ghost .task, .drag-ghost.prow { background: var(--bg); }
+.drag-src { opacity: 0.25; }
+body.dragging { -webkit-user-select: none; user-select: none; }
+body.dragging .dz { min-height: 46px; border-radius: 10px; outline: 1.5px dashed var(--line); outline-offset: -2px; }
+.evening-wrap.is-empty { display: none; }
+body.dragging .evening-wrap.is-empty { display: block; }
+.day-zone:empty { min-height: 4px; }
+.pz { margin-bottom: 0; }
+
+#main.selecting .tlist { padding-bottom: 4px; }
+#main.selecting .task { cursor: default; }
+#main.selecting .check { pointer-events: none; }
+.task.selected { background: var(--accent-soft); }
+.sel-mark { width: 22px; height: 22px; flex: none; margin-top: 1px; }
+.sel-mark.on { color: var(--accent); stroke-width: 2; }
+.sel-mark.off { border-radius: 50%; border: 1.7px solid var(--line); }
+.topbar.selecting { min-height: 52px; }
+.sel-count { font-weight: 600; padding-left: 6px; }
+.selbar {
+  position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-around;
+  padding: 8px 8px calc(var(--safe-b) + 8px); background: color-mix(in srgb, var(--bg) 92%, transparent);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border-top: 1px solid var(--line);
+}
+.selbar button { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--accent); padding: 4px 6px; min-width: 56px; }
+.selbar button.danger { color: var(--red); }
+.selbar button:disabled { opacity: 0.35; }
+
+.m-rem .ic { color: var(--c-today); }
+.time-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
+.time-grid .chip { text-align: center; padding: 10px; font-size: 15px; }
+.repeat-custom input[type="time"] { width: auto; flex: 1; text-align: left; }

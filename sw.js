@@ -1,9 +1,9 @@
 // Offline support: keep a copy of the app's files on the phone.
 // Bump VERSION whenever any file changes so phones pick up the new copy.
-const VERSION = 'todo2026-v1';
+const VERSION = 'todo2026-v2';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/store.js', 'js/views.js', 'js/dates.js',
+  'js/app.js', 'js/store.js', 'js/views.js', 'js/dates.js', 'js/ics.js', 'js/gestures.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
@@ -28,4 +28,18 @@ self.addEventListener('fetch', (e) => {
       })
       .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('index.html'))),
   );
+});
+
+// A tap on a reminder notification brings the app forward and opens that to-do.
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const id = e.notification.data && e.notification.data.id;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    const client = list[0];
+    if (client) {
+      client.postMessage({ open: id });
+      return client.focus();
+    }
+    return self.clients.openWindow('./');
+  }));
 });

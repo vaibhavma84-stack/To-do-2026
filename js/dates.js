@@ -63,9 +63,18 @@ export function nextRepeat(s, rep) {
 export function repeatLabel(rep) {
   if (!rep) return '';
   const n = parseInt(rep.every, 10) || 1;
-  if (n === 1) return { day: 'Daily', week: 'Weekly', month: 'Monthly', year: 'Yearly' }[rep.unit] || '';
-  return `Every ${n} ${rep.unit}s`;
+  const base = n === 1 ? { day: 'Daily', week: 'Weekly', month: 'Monthly', year: 'Yearly' }[rep.unit] || '' : `Every ${n} ${rep.unit}s`;
+  return rep.after ? `${base}, after completion` : base;
 }
+
+// "18:30" -> "6:30 pm"
+export function timeLabel(hm) {
+  if (!hm) return '';
+  const [h, m] = hm.split(':').map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+}
+
+export const nowHM = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 export function shortDate(s, today) {
   const d = parse(s);

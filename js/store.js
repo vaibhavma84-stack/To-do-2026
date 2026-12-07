@@ -13,7 +13,7 @@ export const emptyData = () => ({
 
 const taskDefaults = () => ({
   title: '', notes: '', checklist: [], tags: [], when: null, evening: false, deadline: null,
-  projectId: null, areaId: null, headingId: null, repeat: null, status: 'open',
+  projectId: null, areaId: null, headingId: null, repeat: null, reminder: null, status: 'open',
   completedAt: null, trashed: false, trashedBy: null,
 });
 
@@ -55,7 +55,15 @@ export class Store {
     return emptyData();
   }
 
+  // Run several changes and save once at the end.
+  batch(fn) {
+    this.batching = (this.batching || 0) + 1;
+    try { fn(); } finally { this.batching -= 1; }
+    if (!this.batching) this.save();
+  }
+
   save() {
+    if (this.batching) return;
     this.saveError = null;
     try { if (this.storage) this.storage.setItem(STORAGE_KEY, JSON.stringify(this.data)); }
     catch (e) { this.saveError = e; console.error('Could not save', e); }
@@ -81,7 +89,8 @@ export class Store {
     if (!p || !p.headings.some((h) => h.id === t.headingId)) t.headingId = null;
     if (t.when !== null && t.when !== 'someday' && !isDate(t.when)) t.when = null;
     if (t.repeat && !isDate(t.when)) t.when = this.today();
-    if (!isDate(t.when)) t.evening = false;
+    if (!isDate(t.when)) { t.evening = false; t.reminder = null; }
+    if (t.reminder && !/^\d{2}:\d{2}$/.test(t.reminder)) t.reminder = null;
     t.tags = [...new Set((t.tags || []).filter(Boolean))];
   }
 
@@ -114,14 +123,14 @@ export class Store {
     let next = null;
     if (status !== 'open' && was === 'open' && t.repeat && !t.repeatSpawned) {
       const today = this.today();
-      const base = isDate(t.when) ? t.when : today;
+      const base = t.repeat.after || !isDate(t.when) ? today : t.when;
       let when = nextRepeat(base, t.repeat);
       while (when <= today) when = nextRepeat(when, t.repeat);
       const gap = t.deadline && isDate(t.when) ? diffDays(t.when, t.deadline) : null;
       next = {
         ...taskDefaults(), id: uid(), createdAt: Date.now(), order: nextOrder(this.data.tasks),
         title: t.title, notes: t.notes, tags: [...t.tags], projectId: t.projectId, areaId: t.areaId,
-        headingId: t.headingId, repeat: { ...t.repeat }, when,
+        headingId: t.headingId, repeat: { ...t.repeat }, reminder: t.reminder, when,
         deadline: gap === null ? null : addDays(when, gap),
         checklist: t.checklist.map((c) => ({ ...c, id: uid(), done: false })),
       };
@@ -157,6 +166,49 @@ export class Store {
 
   deleteTaskForever(id) {
     this.data.tasks = this.data.tasks.filter((t) => t.id !== id);
+    this.save();
+  }
+
+  // Place an item between two neighbours (either may be missing).
+  placeBetween(list, item, prevId, nextId) {
+    const prev = prevId && list.find((x) => x.id === prevId);
+    const next = nextId && list.find((x) => x.id === nextId);
+    let order = item.order;
+    if (prev && next) order = (prev.order + next.order) / 2;
+    else if (prev) order = prev.order + 1;
+    else if (next) order = next.order - 1;
+    item.order = order;
+    if ((prev && Math.abs(order - prev.order) < 1e-6) || (next && Math.abs(order - next.order) < 1e-6)) {
+      // Gaps got too small: renumber, keeping the new position.
+      const sorted = list.filter((x) => x !== item).sort((a, b) => a.order - b.order);
+      const at = next ? sorted.indexOf(next) : prev ? sorted.indexOf(prev) + 1 : sorted.length;
+      sorted.splice(at, 0, item);
+      sorted.forEach((x, i) => { x.order = i + 1; });
+    }
+  }
+
+  moveTask(id, prevId, nextId, patch = {}) {
+    const t = this.task(id);
+    if (!t) return;
+    this.placeBetween(this.data.tasks, t, prevId, nextId);
+    Object.assign(t, patch);
+    this.fixTask(t);
+    this.save();
+  }
+
+  moveProject(id, prevId, nextId, patch = {}) {
+    const p = this.project(id);
+    if (!p) return;
+    this.placeBetween(this.data.projects, p, prevId, nextId);
+    Object.assign(p, patch);
+    if (p.areaId && !this.area(p.areaId)) p.areaId = null;
+    this.save();
+  }
+
+  moveArea(id, prevId, nextId) {
+    const a = this.area(id);
+    if (!a) return;
+    this.placeBetween(this.data.areas, a, prevId, nextId);
     this.save();
   }
 
