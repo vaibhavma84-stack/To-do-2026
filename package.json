@@ -1,0 +1,11 @@
+{
+  "name": "to-do-2026",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A to-do web app for iPhone. Works offline; data stays on the phone.",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "python3 -m http.server 8080"
+  }
+}

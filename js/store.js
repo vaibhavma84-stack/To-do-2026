@@ -1,0 +1,319 @@
+// The data store: one JSON document kept in localStorage on the phone.
+// Nothing is sent anywhere.
+import { todayStr, nextRepeat, isDate, addDays, diffDays } from './dates.js';
+
+export const STORAGE_KEY = 'todo2026.v1';
+
+export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+export const emptyData = () => ({
+  version: 1, tasks: [], projects: [], areas: [], tags: [],
+  settings: { theme: 'system', installHintDismissed: false },
+});
+
+const taskDefaults = () => ({
+  title: '', notes: '', checklist: [], tags: [], when: null, evening: false, deadline: null,
+  projectId: null, areaId: null, headingId: null, repeat: null, status: 'open',
+  completedAt: null, trashed: false, trashedBy: null,
+});
+
+const projectDefaults = () => ({
+  title: '', notes: '', areaId: null, when: null, deadline: null, status: 'open',
+  completedAt: null, trashed: false, headings: [],
+});
+
+export function normalize(d) {
+  const base = emptyData();
+  if (!d || typeof d !== 'object') return base;
+  const out = { ...base, ...d };
+  for (const k of ['tasks', 'projects', 'areas', 'tags']) if (!Array.isArray(out[k])) out[k] = [];
+  out.tasks = out.tasks.filter((t) => t && t.id).map((t) => ({ ...taskDefaults(), ...t }));
+  out.projects = out.projects.filter((p) => p && p.id).map((p) => ({ ...projectDefaults(), ...p }));
+  out.areas = out.areas.filter((a) => a && a.id);
+  out.tags = [...new Set(out.tags.filter((t) => typeof t === 'string'))];
+  out.settings = { ...base.settings, ...(d.settings || {}) };
+  return out;
+}
+
+const nextOrder = (list) => list.reduce((m, x) => Math.max(m, x.order || 0), 0) + 1;
+
+export class Store {
+  constructor(storage = null, clock = () => new Date()) {
+    this.storage = storage;
+    this.clock = clock;
+    this.listeners = new Set();
+    this.data = this.load();
+  }
+
+  today() { return todayStr(this.clock()); }
+
+  load() {
+    try {
+      const raw = this.storage && this.storage.getItem(STORAGE_KEY);
+      if (raw) return normalize(JSON.parse(raw));
+    } catch (e) { console.error('Could not read saved data', e); }
+    return emptyData();
+  }
+
+  save() {
+    this.saveError = null;
+    try { if (this.storage) this.storage.setItem(STORAGE_KEY, JSON.stringify(this.data)); }
+    catch (e) { this.saveError = e; console.error('Could not save', e); }
+    this.listeners.forEach((f) => f());
+  }
+
+  subscribe(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
+
+  task(id) { return this.data.tasks.find((t) => t.id === id); }
+  project(id) { return this.data.projects.find((p) => p.id === id); }
+  area(id) { return this.data.areas.find((a) => a.id === id); }
+
+  // ---- To-dos ----
+
+  fixTask(t) {
+    if (t.projectId) {
+      const p = this.project(t.projectId);
+      if (!p) t.projectId = null;
+      else t.areaId = null;
+    }
+    if (t.areaId && !this.area(t.areaId)) t.areaId = null;
+    const p = t.projectId && this.project(t.projectId);
+    if (!p || !p.headings.some((h) => h.id === t.headingId)) t.headingId = null;
+    if (t.when !== null && t.when !== 'someday' && !isDate(t.when)) t.when = null;
+    if (t.repeat && !isDate(t.when)) t.when = this.today();
+    if (!isDate(t.when)) t.evening = false;
+    t.tags = [...new Set((t.tags || []).filter(Boolean))];
+  }
+
+  addTask(fields = {}) {
+    const t = { ...taskDefaults(), id: uid(), createdAt: Date.now(), order: nextOrder(this.data.tasks), ...fields };
+    this.fixTask(t);
+    this.data.tasks.push(t);
+    this.registerTags(t.tags, false);
+    this.save();
+    return t;
+  }
+
+  updateTask(id, patch) {
+    const t = this.task(id);
+    if (!t) return null;
+    Object.assign(t, patch);
+    this.fixTask(t);
+    if (patch.tags) this.registerTags(patch.tags, false);
+    this.save();
+    return t;
+  }
+
+  // Completing a repeating to-do schedules its next one. Returns that new to-do, if any.
+  setStatus(id, status) {
+    const t = this.task(id);
+    if (!t) return null;
+    const was = t.status;
+    t.status = status;
+    t.completedAt = status === 'open' ? null : Date.now();
+    let next = null;
+    if (status !== 'open' && was === 'open' && t.repeat && !t.repeatSpawned) {
+      const today = this.today();
+      const base = isDate(t.when) ? t.when : today;
+      let when = nextRepeat(base, t.repeat);
+      while (when <= today) when = nextRepeat(when, t.repeat);
+      const gap = t.deadline && isDate(t.when) ? diffDays(t.when, t.deadline) : null;
+      next = {
+        ...taskDefaults(), id: uid(), createdAt: Date.now(), order: nextOrder(this.data.tasks),
+        title: t.title, notes: t.notes, tags: [...t.tags], projectId: t.projectId, areaId: t.areaId,
+        headingId: t.headingId, repeat: { ...t.repeat }, when,
+        deadline: gap === null ? null : addDays(when, gap),
+        checklist: t.checklist.map((c) => ({ ...c, id: uid(), done: false })),
+      };
+      this.data.tasks.push(next);
+      t.repeatSpawned = next.id;
+    }
+    this.save();
+    return next;
+  }
+
+  duplicateTask(id) {
+    const t = this.task(id);
+    if (!t) return null;
+    const copy = {
+      ...JSON.parse(JSON.stringify(t)), id: uid(), createdAt: Date.now(), status: 'open',
+      completedAt: null, repeatSpawned: undefined, order: (t.order || 0) + 0.5,
+    };
+    copy.checklist = copy.checklist.map((c) => ({ ...c, id: uid() }));
+    this.data.tasks.push(copy);
+    this.save();
+    return copy;
+  }
+
+  trashTask(id) { this.updateTask(id, { trashed: true, trashedBy: null }); }
+
+  restoreTask(id) {
+    const t = this.task(id);
+    if (!t) return;
+    const p = t.projectId && this.project(t.projectId);
+    if (p && p.trashed) t.projectId = null;
+    this.updateTask(id, { trashed: false, trashedBy: null });
+  }
+
+  deleteTaskForever(id) {
+    this.data.tasks = this.data.tasks.filter((t) => t.id !== id);
+    this.save();
+  }
+
+  // ---- Projects and headings ----
+
+  addProject(fields = {}) {
+    const p = { ...projectDefaults(), id: uid(), createdAt: Date.now(), order: nextOrder(this.data.projects), ...fields };
+    this.data.projects.push(p);
+    this.save();
+    return p;
+  }
+
+  updateProject(id, patch) {
+    const p = this.project(id);
+    if (!p) return null;
+    Object.assign(p, patch);
+    if (p.areaId && !this.area(p.areaId)) p.areaId = null;
+    if (p.when !== null && p.when !== 'someday' && !isDate(p.when)) p.when = null;
+    this.save();
+    return p;
+  }
+
+  // Completing (or cancelling) a project closes its open to-dos too.
+  setProjectStatus(id, status) {
+    const p = this.project(id);
+    if (!p) return;
+    p.status = status;
+    p.completedAt = status === 'open' ? null : Date.now();
+    if (status !== 'open') {
+      for (const t of this.data.tasks) {
+        if (t.projectId === id && t.status === 'open' && !t.trashed) {
+          t.status = status;
+          t.completedAt = Date.now();
+        }
+      }
+    }
+    this.save();
+  }
+
+  trashProject(id) {
+    const p = this.project(id);
+    if (!p) return;
+    p.trashed = true;
+    for (const t of this.data.tasks) {
+      if (t.projectId === id && !t.trashed) { t.trashed = true; t.trashedBy = id; }
+    }
+    this.save();
+  }
+
+  restoreProject(id) {
+    const p = this.project(id);
+    if (!p) return;
+    p.trashed = false;
+    if (p.areaId && !this.area(p.areaId)) p.areaId = null;
+    for (const t of this.data.tasks) {
+      if (t.trashedBy === id) { t.trashed = false; t.trashedBy = null; }
+    }
+    this.save();
+  }
+
+  deleteProjectForever(id) {
+    this.data.projects = this.data.projects.filter((p) => p.id !== id);
+    this.data.tasks = this.data.tasks.filter((t) => t.projectId !== id);
+    this.save();
+  }
+
+  addHeading(projectId, title) {
+    const p = this.project(projectId);
+    if (!p) return null;
+    const h = { id: uid(), title };
+    p.headings.push(h);
+    this.save();
+    return h;
+  }
+
+  renameHeading(projectId, headingId, title) {
+    const h = this.project(projectId)?.headings.find((x) => x.id === headingId);
+    if (h) { h.title = title; this.save(); }
+  }
+
+  deleteHeading(projectId, headingId) {
+    const p = this.project(projectId);
+    if (!p) return;
+    p.headings = p.headings.filter((h) => h.id !== headingId);
+    for (const t of this.data.tasks) if (t.headingId === headingId) t.headingId = null;
+    this.save();
+  }
+
+  // ---- Areas ----
+
+  addArea(title) {
+    const a = { id: uid(), title, order: nextOrder(this.data.areas), createdAt: Date.now() };
+    this.data.areas.push(a);
+    this.save();
+    return a;
+  }
+
+  renameArea(id, title) {
+    const a = this.area(id);
+    if (a) { a.title = title; this.save(); }
+  }
+
+  // Deleting an area moves its projects and to-dos to the Trash.
+  deleteArea(id) {
+    for (const p of this.data.projects) {
+      if (p.areaId === id && !p.trashed) {
+        p.trashed = true;
+        for (const t of this.data.tasks) {
+          if (t.projectId === p.id && !t.trashed) { t.trashed = true; t.trashedBy = p.id; }
+        }
+      }
+    }
+    for (const t of this.data.tasks) {
+      if (t.areaId === id && !t.trashed) { t.trashed = true; t.trashedBy = null; }
+    }
+    this.data.areas = this.data.areas.filter((a) => a.id !== id);
+    this.save();
+  }
+
+  // ---- Trash, tags, settings, backup ----
+
+  emptyTrash() {
+    const gone = new Set(this.data.projects.filter((p) => p.trashed).map((p) => p.id));
+    this.data.projects = this.data.projects.filter((p) => !p.trashed);
+    this.data.tasks = this.data.tasks.filter((t) => !t.trashed && !gone.has(t.projectId));
+    this.save();
+  }
+
+  registerTags(tags, save = true) {
+    let changed = false;
+    for (const tag of tags || []) {
+      if (tag && !this.data.tags.includes(tag)) { this.data.tags.push(tag); changed = true; }
+    }
+    if (changed && save) this.save();
+  }
+
+  renameTag(from, to) {
+    to = to.trim();
+    if (!to) return;
+    this.data.tags = [...new Set(this.data.tags.map((t) => (t === from ? to : t)))];
+    for (const t of this.data.tasks) if (t.tags.includes(from)) t.tags = [...new Set(t.tags.map((x) => (x === from ? to : x)))];
+    this.save();
+  }
+
+  deleteTag(tag) {
+    this.data.tags = this.data.tags.filter((t) => t !== tag);
+    for (const t of this.data.tasks) t.tags = t.tags.filter((x) => x !== tag);
+    this.save();
+  }
+
+  setSetting(key, value) {
+    this.data.settings[key] = value;
+    this.save();
+  }
+
+  replaceAll(data) {
+    this.data = normalize(data);
+    this.save();
+  }
+}

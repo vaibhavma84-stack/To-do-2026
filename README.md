@@ -1,0 +1,72 @@
+# To-do 2026
+
+A to-do app for iPhone, organised the way Things organises work. It runs in Safari,
+installs on the Home Screen, works with no connection, and keeps everything on the
+phone. There is no account, no server, and nothing is uploaded.
+
+## Install on your iPhone
+
+1. Open the app's web address in **Safari**.
+2. Tap the **Share** button, then **Add to Home Screen**.
+3. Open it from the Home Screen. It runs full screen and works offline.
+
+Use it from the Home Screen icon rather than a Safari tab. iOS can clear data for
+websites you haven't visited in a while, but not for apps added to the Home Screen.
+
+## How it's organised
+
+| List | Shows |
+|---|---|
+| **Inbox** | New to-dos that have no date and no list yet |
+| **Today** | To-dos scheduled for today or earlier, and anything due today, with a **This Evening** section |
+| **Upcoming** | The next seven days one by one, then the rest by month. Deadlines show on their day too |
+| **Anytime** | Everything you could start now, grouped by area and project |
+| **Someday** | Ideas you aren't committing to yet |
+| **Logbook** | Completed and canceled to-dos and projects, by day |
+| **Trash** | Deleted items, to restore or delete for good |
+
+- **Areas** are ongoing parts of life (Work, Home, Health). **Projects** have an end, can
+  sit in an area, and can be split into **headings**. A project's ring fills as its
+  to-dos are completed.
+- Each to-do has notes, a **checklist**, **tags**, a **When** date (when it should show up),
+  a separate **Deadline**, and an optional **Repeat**.
+- A checked-off to-do stays in place until you leave the list, then moves to the Logbook.
+- Completing a repeating to-do schedules the next one.
+- Tap a tag at the top of a list to show only to-dos with that tag.
+- **Quick Find** (top of the main screen) searches titles, notes, checklists, tags,
+  projects and areas.
+
+### Typing dates in a new to-do
+
+The title of a new to-do understands a few phrases, shown before you add it:
+
+| Type | Gives |
+|---|---|
+| `today`, `tonight`, `tomorrow` | When: today, this evening, tomorrow |
+| `friday`, `next week`, `in 3 days`, `15 jan` | When: that date |
+| `someday` | Someday |
+| `by friday`, `due 20 jan` | Deadline |
+| `#home` | Tag |
+
+## Backups
+
+Settings → **Export a backup file** saves everything as one JSON file (save it to Files
+or iCloud Drive). **Restore from a backup file** replaces what's on the phone with it.
+
+## Development
+
+Plain HTML, CSS and JavaScript modules. There is no build step and nothing to install.
+
+```sh
+python3 -m http.server 8080   # then open http://localhost:8080
+npm test                      # unit tests (Node 20+)
+```
+
+| File | Holds |
+|---|---|
+| `js/app.js` | Screens, sheets and pickers |
+| `js/views.js` | What each list shows (pure functions) |
+| `js/store.js` | The data and every change to it, saved to `localStorage` |
+| `js/dates.js` | Date arithmetic, labels, and quick-entry parsing |
+| `sw.js` | Offline copy of the app. Bump `VERSION` when files change |
+| `tools/make_icons.py` | Draws the app icons |
