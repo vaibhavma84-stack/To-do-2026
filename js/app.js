@@ -7,7 +7,7 @@ import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
 import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from './importer.js';
 import { readXlsx, isXlsx } from './xlsx.js';
-import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry } from './portlog.js';
+import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry, stayLabel, callState } from './portlog.js';
 
 // ---------- setup ----------
 
@@ -513,7 +513,7 @@ function topbar(back = '', right = '') {
     const n = S.sel.size;
     return `<header class="topbar selecting"><span class="sel-count">${n ? `${n} selected` : 'Tap to-dos to select'}</span><div class="spacer"></div><button type="button" class="text-btn strong" data-act="selectDone">Done</button></header>`;
   }
-  const label = back.startsWith('area/') ? store.area(back.split('/')[1])?.title || 'Back' : 'Lists';
+  const label = back.startsWith('area/') ? store.area(back.split('/')[1])?.title || 'Back' : back === 'portlog' ? 'Port Log' : 'Lists';
   const select = SELECTABLE.includes(S.route.view) ? `<button type="button" class="text-btn" data-act="selectStart">Select</button>` : '';
   return `<header class="topbar"><button type="button" class="back-btn" data-go="${back}">${icon('back')}<span>${esc(label)}</span></button><div class="spacer"></div>${select}${right}</header>`;
 }
@@ -737,31 +737,107 @@ function pickTemplate(onPick) {
 
 const yesNoLabel = (v, what) => (v === true ? `${what}: yes` : v === false ? `${what}: no` : '');
 
+const dateTime = (d, t, today) => (d ? `${D.shortDate(d, today)}${t ? ` ${t}` : ''}` : '');
+
+function callDates(e, today) {
+  const arr = dateTime(e.arrival, e.arrivalTime, today);
+  const dep = dateTime(e.departure, e.departureTime, today);
+  if (arr && dep) return `${arr} – ${dep}`;
+  if (arr) return `Arrival ${arr}`;
+  if (dep) return `Departure ${dep}`;
+  return 'No dates yet';
+}
+
 function logRow(e) {
   const today = store.today();
+  const stay = stayLabel(e);
   const line2 = [e.terminal, OPERATIONS[e.operation], e.cargo].filter(Boolean).map(esc).join(' · ');
-  const chips = [
-    SIDES[e.side],
-    e.manifolds.length ? e.manifolds.join(' ') : '',
-    e.rate ? `${e.rate} ${e.rateUnit}` : '',
-    e.cargoTemp && e.cargoTemp !== 'ambient' ? CARGO_TEMPS[e.cargoTemp] : '',
-    e.booster ? 'Booster pumps' : '',
-    e.heater ? 'Cargo heater' : '',
-    e.densityObserved ? `ρ ${e.densityObserved}` : '',
-  ].filter(Boolean);
-  return `<button type="button" class="logrow" data-act="logOpen" data-id="${e.id}">
-    <div class="log-top"><span class="log-port">${esc(e.port) || '<span class="muted">No port</span>'}</span><span class="log-date">${e.date ? esc(D.shortDate(e.date, today)) : ''}</span></div>
+  return `<button type="button" class="logrow" data-act="logView" data-id="${e.id}">
+    <div class="log-top"><span class="log-port">${esc(e.port) || '<span class="muted">No port</span>'}</span>${icon('chevron', 'chev')}</div>
+    <div class="log-dates">${esc(callDates(e, today))}${stay ? ` · ${esc(stay)}` : ''}</div>
     ${line2 ? `<div class="log-sub">${line2}</div>` : ''}
-    ${chips.length ? `<div class="tmeta">${chips.map((c) => `<span class="m-tag">${esc(c)}</span>`).join('')}</div>` : ''}
   </button>`;
 }
 
-function portLogView() {
+function portLogView(id) {
+  if (id) return portCallView(id);
+  const today = store.today();
   const log = sortedLog(data().portLog);
+  // Only the latest arrival without a departure date counts as in port now, and only if no
+  // later port call is logged; older ones are past.
+  const open = log.filter((e) => callState(e, today) === 'now' && !e.departure);
+  // A later port call also means the ship has left.
+  const later = (e) => log.some((x) => (x.arrival || x.departure || '') > e.arrival);
+  const state = (e) => (open.includes(e) && (e !== open[0] || later(e)) ? 'past' : callState(e, today));
+  const groups = [['now', 'In port now'], ['next', 'Next ports'], ['undated', 'No dates yet']];
+  let h = '';
+  for (const [st, title] of groups) {
+    let calls = log.filter((e) => state(e) === st);
+    if (st === 'next') calls = calls.reverse(); // soonest first
+    if (calls.length) h += `<h2 class="section">${title}</h2><div class="card">${calls.map(logRow).join('')}</div>`;
+  }
+  const past = log.filter((e) => state(e) === 'past');
+  const years = [...new Set(past.map((e) => (e.arrival || e.departure).slice(0, 4)))];
+  for (const y of years) {
+    const calls = past.filter((e) => (e.arrival || e.departure).startsWith(y));
+    h += `<h2 class="section">${y === today.slice(0, 4) ? 'Earlier this year' : y}</h2><div class="card">${calls.map(logRow).join('')}</div>`;
+  }
   return topbar('', log.length ? `<button type="button" class="text-btn" data-act="logExport">Export</button>` : '') + viewTitle('portlog')
-    + (log.length ? `<div class="card">${log.map(logRow).join('')}</div>`
-      : empty('anchor', 'No port calls logged yet', 'Tap + to log a port: manifold connection, side alongside, manifolds, rates, pumps, water density and notes.'))
-    + (log.length ? '<p class="hint">Export saves the whole log as a spreadsheet file (CSV) that opens in Numbers or Excel.</p>' : '');
+    + (log.length ? h : empty('anchor', 'No port calls logged yet', 'Tap + to add a port call with its arrival and departure dates.'))
+    + (log.length ? '<p class="hint">Tap a port call to see its details. Export saves the whole log as a spreadsheet file (CSV) that opens in Numbers or Excel.</p>' : '');
+}
+
+// The details of one port call.
+function portCallView(id) {
+  const e = store.logEntry(id);
+  if (!e) return topbar('portlog') + empty('anchor', 'This port call no longer exists');
+  const today = store.today();
+  const none = '<span class="muted">—</span>';
+  const row = (label, value) => `<div class="lf"><span class="lf-label">${label}</span><span class="lf-val">${value ? esc(value) : none}</span></div>`;
+  const yn = (v) => (v === true ? 'Yes' : v === false ? 'No' : '');
+  const a = parseFloat(e.densityExpected);
+  const b = parseFloat(e.densityObserved);
+  const diff = !isNaN(a) && !isNaN(b) ? (b === a ? 'Same as pre-arrival' : `${Math.abs(b - a).toFixed(3)} ${b > a ? 'higher' : 'lower'} than pre-arrival`) : '';
+  const todos = ['arrival', 'departure'].map((k) => e.todoIds?.[k] && store.task(e.todoIds[k])).filter((t) => t && !t.trashed);
+  const others = sortedLog(data().portLog).filter((x) => x.id !== e.id && x.port.trim().toLowerCase() === e.port.trim().toLowerCase() && e.port.trim());
+  return topbar('portlog', `<button type="button" class="text-btn strong" data-act="logOpen" data-id="${e.id}">Edit</button>`)
+    + `<h1 class="vtitle">${icon('anchor', 'c-portlog')}<span>${esc(e.port) || '<span class="muted">No port</span>'}</span></h1>
+    ${e.terminal ? `<p class="pc-sub">${esc(e.terminal)}</p>` : ''}
+    <h2 class="section">Port call</h2>
+    <div class="card lcard">
+      ${row('Arrival', dateTime(e.arrival, e.arrivalTime, today))}
+      ${row('Departure', dateTime(e.departure, e.departureTime, today))}
+      ${row('Time alongside', stayLabel(e))}
+      ${row('Operation', OPERATIONS[e.operation])}
+      ${row('Cargo', e.cargo)}
+    </div>
+    ${todos.length ? `<h2 class="section">Checklists</h2><div class="card">${todos.map((t) => {
+      const done = t.checklist.filter((c) => c.done).length;
+      return `<button type="button" class="srow" data-act="pcTodo" data-id="${t.id}">${icon(t.status === 'done' ? 'check' : 'checklist', 'c-checklists')}<span>${esc(t.title)}<br><span class="muted small">${esc(D.whenLabel(t.when, today))} · ${done}/${t.checklist.length} done</span></span>${icon('chevron', 'chev')}</button>`;
+    }).join('')}</div>` : ''}
+    <h2 class="section">Manifold</h2>
+    <div class="card lcard">
+      ${row('Connection', e.manifoldConnection)}
+      ${row('Side alongside', SIDES[e.side])}
+      ${row('Manifolds in use', e.manifolds.join(', '))}
+    </div>
+    <h2 class="section">Rate &amp; pumps</h2>
+    <div class="card lcard">
+      ${row('Average rate', e.rate ? `${e.rate} ${e.rateUnit}` : '')}
+      ${row('Pumps used', e.pumps)}
+      ${row('Booster pumps required', yn(e.booster))}
+      ${row('Cargo heater required', yn(e.heater))}
+      ${row('Cryogenic / heated', CARGO_TEMPS[e.cargoTemp])}
+    </div>
+    <h2 class="section">Water density</h2>
+    <div class="card lcard">
+      ${row('Pre-arrival', e.densityExpected)}
+      ${row('Observed', e.densityObserved)}
+      ${diff ? `<div class="density-diff">${esc(diff)}</div>` : ''}
+    </div>
+    <h2 class="section">Notes</h2>
+    <div class="card pc-notes">${e.notes ? esc(e.notes).replace(/\n/g, '<br>') : '<span class="muted">No notes</span>'}</div>
+    ${others.length ? `<h2 class="section">Other visits to ${esc(e.port)}</h2><div class="card">${others.map(logRow).join('')}</div>` : ''}`;
 }
 
 function logFormHTML(e) {
@@ -777,7 +853,8 @@ function logFormHTML(e) {
       <datalist id="log-ports">${ports.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
       <div class="log-copy"></div>
       ${text('terminal', 'Terminal / berth', 'e.g. IGT, berth 1', 'autocapitalize="words"')}
-      <label class="lf"><span class="lf-label">Date</span><input type="date" data-lf="date" value="${esc(e.date || '')}"></label>
+      <div class="lf"><span class="lf-label">Arrival</span><input type="date" data-lf="arrival" value="${esc(e.arrival || '')}"><input type="time" data-lf="arrivalTime" value="${esc(e.arrivalTime || '')}" class="lf-time"></div>
+      <div class="lf"><span class="lf-label">Departure</span><input type="date" data-lf="departure" value="${esc(e.departure || '')}"><input type="time" data-lf="departureTime" value="${esc(e.departureTime || '')}" class="lf-time"></div>
       <div class="lf"><span class="lf-label">Operation</span>${seg('operation', { load: 'Loading', discharge: 'Discharging' })}</div>
       ${text('cargo', 'Cargo', 'e.g. Propane')}
     </div>
@@ -823,6 +900,11 @@ function openLog(id) {
       // "immingham" -> "Immingham" (names typed with some capitals are left as they are).
       const port = e().port.trim();
       if (port && port === port.toLowerCase()) store.updateLog(lid, { port: store.caps(port.replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())) });
+      const before = { ...(e().todoIds || {}) };
+      store.syncPortCall(lid);
+      const added = ['arrival', 'departure'].filter((k) => e().todoIds?.[k] && e().todoIds[k] !== before[k]).map((k) => store.task(e().todoIds[k]));
+      if (added.length) toast(`Added ${added.map((t) => `${t.title} (${D.whenLabel(t.when, store.today())})`).join(' and ')} to your to-dos`);
+      if (isNew) go(`portlog/${lid}`);
     },
     mount: (el, sh) => {
       const notes = el.querySelector('.log-notes');
@@ -831,7 +913,7 @@ function openLog(id) {
       const diffBox = el.querySelector('.density-diff');
       const showCopy = () => {
         const last = store.lastVisit(e().port, lid);
-        copyBox.innerHTML = last ? `<button type="button" class="copy-last" data-l="copy">${icon('copy')}<span>Copy from last visit (${esc(D.shortDate(last.date || store.today(), store.today()))})</span></button>` : '';
+        copyBox.innerHTML = last ? `<button type="button" class="copy-last" data-l="copy">${icon('copy')}<span>Copy from last visit${last.arrival ? ` (${esc(D.shortDate(last.arrival, store.today()))})` : ''}</span></button>` : '';
       };
       const showDiff = () => {
         const a = parseFloat(e().densityExpected);
@@ -844,7 +926,7 @@ function openLog(id) {
         const f = ev.target.dataset.lf;
         if (!f) return;
         if (ev.target.tagName === 'TEXTAREA') autosize(ev.target);
-        store.updateLog(lid, { [f]: ev.target.value });
+        store.updateLog(lid, { [f]: ['arrival', 'departure'].includes(f) ? ev.target.value || null : ev.target.value });
         if (f === 'port') showCopy();
         if (f.startsWith('density')) showDiff();
       });
@@ -883,9 +965,9 @@ function openLog(id) {
         } else if (b.dataset.l === 'close') sh.close();
         else if (b.dataset.l === 'menu') {
           actionSheet(e().port || 'Port Log entry', [
-            { label: 'Duplicate', icon: 'copy', fn: () => { const { id: _, createdAt, updatedAt, ...rest } = e(); const n = store.addLog({ ...JSON.parse(JSON.stringify(rest)), date: store.today() }); sh.close(); openLog(n.id); } },
-            { label: 'Export this entry', icon: 'share', fn: () => shareFile(logCSV([e()]), `port-log-${(e().port || 'entry').replace(/[^\w-]+/g, '-')}-${e().date || ''}.csv`, 'text/csv') },
-            { label: 'Delete Entry', icon: 'trash', danger: true, fn: () => confirmSheet('Delete this port log entry?', 'Delete', () => { sh.close(); store.deleteLog(lid); toast('Entry deleted'); }) },
+            { label: 'Duplicate', icon: 'copy', fn: () => { const { id: _, createdAt, updatedAt, ...rest } = e(); const n = store.addLog({ ...JSON.parse(JSON.stringify(rest)), arrival: store.today(), arrivalTime: '', departure: null, departureTime: '', todoIds: {} }); sh.close(); openLog(n.id); } },
+            { label: 'Export this entry', icon: 'share', fn: () => shareFile(logCSV([e()]), `port-log-${(e().port || 'entry').replace(/[^\w-]+/g, '-')}-${e().arrival || ''}.csv`, 'text/csv') },
+            { label: 'Delete Entry', icon: 'trash', danger: true, fn: () => confirmSheet('Delete this port call? Its checklist to-dos that you haven\'t started go too.', 'Delete', () => { sh.close(); store.deleteLog(lid); toast('Port call deleted'); if (S.route.view === 'portlog' && S.route.id === lid) go('portlog'); }) },
           ]);
         }
       });
@@ -1000,7 +1082,7 @@ function render() {
       case 'area': html = areaView(r.id); break;
       case 'settings': html = settingsView(); break;
       case 'checklists': html = checklistsView(); break;
-      case 'portlog': html = portLogView(); break;
+      case 'portlog': html = portLogView(r.id); break;
       default: html = homeView();
     }
   } catch (e) {
@@ -1315,7 +1397,7 @@ function openSearch() {
         let h = vs.map((v) => `<button type="button" class="srow" data-r-go="${v}">${icon(VIEWS[v].icon, 'c-' + v)}<span>${VIEWS[v].title}</span></button>`).join('');
         h += r.areas.map((a) => `<button type="button" class="srow" data-r-go="area/${a.id}">${icon('area', 'c-area')}<span>${esc(a.title)}</span></button>`).join('');
         h += r.projects.map((p) => `<button type="button" class="srow" data-r-go="project/${p.id}">${ring(p)}<span>${esc(p.title) || 'New Project'}</span></button>`).join('');
-        h += r.log.map((x) => `<button type="button" class="srow" data-r-log="${x.id}">${icon('anchor', 'c-portlog')}<span>${esc(x.port) || 'Port Log entry'}${x.date ? ` · ${esc(D.shortDate(x.date, store.today()))}` : ''}</span></button>`).join('');
+        h += r.log.map((x) => `<button type="button" class="srow" data-r-log="${x.id}">${icon('anchor', 'c-portlog')}<span>${esc(x.port) || 'Port call'}${x.arrival ? ` · ${esc(D.shortDate(x.arrival, store.today()))}` : ''}</span></button>`).join('');
         h += r.tasks.map((t) => `<div class="sr-task" data-r-task="${t.id}">${taskRow(t).replace(/data-task="[^"]*"/, '').replace(/data-check="[^"]*"/, 'tabindex="-1"')}</div>`).join('');
         out.innerHTML = h || '<p class="hint pad">No results.</p>';
       });
@@ -1324,7 +1406,7 @@ function openSearch() {
         const g = e.target.closest('[data-r-go]');
         if (g) { sh.close(); go(g.dataset.rGo); return; }
         const lg = e.target.closest('[data-r-log]');
-        if (lg) { sh.close(); openLog(lg.dataset.rLog); return; }
+        if (lg) { sh.close(); go(`portlog/${lg.dataset.rLog}`); return; }
         const t = e.target.closest('[data-r-task]');
         if (t) { sh.close(); openEditor(t.dataset.rTask); }
       });
@@ -1632,6 +1714,8 @@ const actions = {
   calendarAll: () => sendToCalendar(data().tasks),
   tplOpen: (b) => templateMenu(b.dataset.id),
   logOpen: (b) => openLog(b.dataset.id),
+  logView: (b) => go(`portlog/${b.dataset.id}`),
+  pcTodo: (b) => openEditor(b.dataset.id),
   logExport: () => {
     const log = sortedLog(data().portLog);
     if (!log.length) return toast('The Port Log is empty');

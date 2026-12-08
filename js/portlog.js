@@ -8,8 +8,9 @@ export const CARGO_TEMPS = { cryogenic: 'Cryogenic', heated: 'Heated', ambient: 
 const yesNo = (v) => (v === true ? 'Yes' : v === false ? 'No' : '');
 
 export const LOG_COLUMNS = [
-  ['Date', (e) => e.date || ''],
   ['Port', (e) => e.port],
+  ['Arrival', (e) => [e.arrival, e.arrivalTime].filter(Boolean).join(' ')],
+  ['Departure', (e) => [e.departure, e.departureTime].filter(Boolean).join(' ')],
   ['Terminal / berth', (e) => e.terminal],
   ['Operation', (e) => OPERATIONS[e.operation] || ''],
   ['Cargo', (e) => e.cargo],
@@ -37,8 +38,34 @@ export function logCSV(entries) {
   return '﻿' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
+export const callDate = (e) => e.arrival || e.departure || '';
+
+// Newest port call first.
 export function sortedLog(log) {
-  return log.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+  return log.slice().sort((a, b) => callDate(b).localeCompare(callDate(a)) || (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+// Time alongside: "2 days 6 h" when both times are known, else "3 days".
+export function stayLabel(e) {
+  if (!e.arrival || !e.departure) return '';
+  const at = (d, t) => new Date(`${d}T${t || '00:00'}`).getTime();
+  if (e.arrivalTime && e.departureTime) {
+    const h = Math.round((at(e.departure, e.departureTime) - at(e.arrival, e.arrivalTime)) / 3600000);
+    if (h < 0) return '';
+    const d = Math.floor(h / 24);
+    return d ? `${d} day${d > 1 ? 's' : ''}${h % 24 ? ` ${h % 24} h` : ''}` : `${h} h`;
+  }
+  const days = Math.round((at(e.departure) - at(e.arrival)) / 86400000);
+  return days < 0 ? '' : days === 0 ? 'Same day' : `${days} day${days > 1 ? 's' : ''}`;
+}
+
+// 'now' (arrived, not yet sailed), 'next' (arrival still to come), 'past', or 'undated'.
+export function callState(e, today) {
+  if (!callDate(e)) return 'undated';
+  if (e.arrival && e.arrival > today) return 'next';
+  if (e.departure && e.departure < today) return 'past';
+  if (!e.arrival) return e.departure >= today ? 'next' : 'past';
+  return 'now';
 }
 
 export function searchLog(log, qs) {

@@ -74,9 +74,12 @@ They are general starting points, so edit them to match your ship and company.
 
 ### Port Log
 
-**Port Log** on the main screen keeps one entry per port call:
+**Port Log** on the main screen lists your port calls: in port now, next ports, and
+earlier ones by year. Tap a port call to see all its details; tap **Edit** to change them.
+Each port call has:
 
-- **Port:** port, terminal/berth, date, loading or discharging, cargo
+- **Port:** port, terminal/berth, arrival and departure (date and optional time, with the
+  time alongside worked out), loading or discharging, cargo
 - **Manifold:** connection details, side alongside, manifolds in use (L1, L1A, L2, L2A,
   L3, V1, V2, or any you add)
 - **Rate & pumps:** average load/discharge rate (m³/h or t/h), pumps used, booster pumps
@@ -85,7 +88,13 @@ They are general starting points, so edit them to match your ship and company.
 - **Notes**
 
 For a port you've logged before, **Copy from last visit** fills in the set-up, and last
-time's observed density becomes this visit's pre-arrival figure. **Export** saves the log
+time's observed density becomes this visit's pre-arrival figure.
+
+With an arrival date, the **Arrival** checklist is added to your to-dos for that day as
+one to-do, such as "Arrival Immingham" (it uses a checklist named for the port, like
+"Arrival Immingham", if you have one). The same goes for the **Departure** checklist on the
+departure date. Changing a date moves the to-do; clearing it or deleting the port call
+removes the to-do unless you've ticked something in it. **Export** saves the log
 as a spreadsheet file (CSV). Quick Find searches it too.
 
 ### ShipPalm jobs

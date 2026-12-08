@@ -2,7 +2,7 @@
 // Nothing is sent anywhere.
 import { todayStr, nextRepeat, isDate, addDays, diffDays } from './dates.js';
 import { fixCaps, cleanWord, DEFAULT_CAPS, DEFAULT_MEANINGS } from './text.js';
-import { BUILT_IN_TEMPLATES } from './templates.js';
+import { BUILT_IN_TEMPLATES, matchTemplate } from './templates.js';
 
 export const STORAGE_KEY = 'todo2026.v1';
 
@@ -31,12 +31,13 @@ const projectDefaults = () => ({
   completedAt: null, trashed: false, headings: [],
 });
 
-// A port log entry. Yes/no answers are true, false, or null (not filled in).
+// A port log entry (a port call). Yes/no answers are true, false, or null (not filled in).
+// todoIds: the to-dos made from the Arrival and Departure checklists, { arrival, departure }.
 export const logDefaults = () => ({
-  port: '', terminal: '', date: null, operation: '', cargo: '',
+  port: '', terminal: '', arrival: null, arrivalTime: '', departure: null, departureTime: '', operation: '', cargo: '',
   manifoldConnection: '', side: '', manifolds: [],
   rate: '', rateUnit: 'm³/h', pumps: '', booster: null, heater: null, cargoTemp: '',
-  densityExpected: '', densityObserved: '', notes: '',
+  densityExpected: '', densityObserved: '', notes: '', todoIds: {},
 });
 
 // What carries over from a previous visit to the same port.
@@ -48,7 +49,11 @@ export function normalize(d) {
   if (!d || typeof d !== 'object') return base;
   const out = { ...base, ...d };
   for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog']) if (!Array.isArray(out[k])) out[k] = [];
-  out.portLog = out.portLog.filter((e) => e && e.id).map((e) => ({ ...logDefaults(), ...e }));
+  out.portLog = out.portLog.filter((e) => e && e.id).map((e) => {
+    // Entries from before arrival and departure dates had one date: the arrival.
+    const { date, ...rest } = e;
+    return { ...logDefaults(), ...(date && !e.arrival ? { arrival: date } : {}), ...rest };
+  });
   out.templates = out.templates.filter((t) => t && t.id).map((t) => ({ title: '', items: [], ...t }));
   out.tasks = out.tasks.filter((t) => t && t.id).map((t) => ({ ...taskDefaults(), ...t }));
   out.projects = out.projects.filter((p) => p && p.id).map((p) => ({ ...projectDefaults(), ...p }));
@@ -455,7 +460,7 @@ export class Store {
   logEntry(id) { return this.data.portLog.find((e) => e.id === id); }
 
   addLog(fields = {}) {
-    const e = { ...logDefaults(), id: uid(), date: this.today(), createdAt: Date.now(), updatedAt: Date.now(), ...fields };
+    const e = { ...logDefaults(), id: uid(), arrival: this.today(), createdAt: Date.now(), updatedAt: Date.now(), ...fields };
     this.data.portLog.push(e);
     this.save();
     return e;
@@ -470,18 +475,55 @@ export class Store {
   }
 
   deleteLog(id) {
+    this.syncPortCall(id, true);
     this.data.portLog = this.data.portLog.filter((e) => e.id !== id);
     this.save();
   }
 
   // The most recent other entry for the same port (names compared loosely).
+  // A port call puts its Arrival and Departure checklists on the to-do list, scheduled
+  // for the arrival and departure dates: one to-do each, such as "Arrival Immingham",
+  // with the items of the "Arrival Immingham" checklist (or else "Arrival").
+  // Changing a date moves the to-do; clearing it (or deleting the port call) removes
+  // the to-do unless you've ticked something in it. A to-do you trash isn't made again.
+  syncPortCall(id, removing = false) {
+    const e = this.logEntry(id);
+    if (!e) return;
+    const ids = { ...(e.todoIds || {}) };
+    let changed = false;
+    this.batch(() => {
+      for (const [kind, word] of [['arrival', 'Arrival'], ['departure', 'Departure']]) {
+        const date = removing ? null : e[kind];
+        const port = e.port.trim();
+        const t = ids[kind] && this.task(ids[kind]);
+        if (!isDate(date) || !port) {
+          if (t && t.status === 'open' && !t.trashed && !t.checklist.some((c) => c.done)) this.trashTask(t.id);
+          if (ids[kind]) { delete ids[kind]; changed = true; }
+          continue;
+        }
+        const title = this.caps(`${word} ${port}`);
+        if (ids[kind]) {
+          if (t && !t.trashed && t.status === 'open' && (t.when !== date || t.title !== title)) this.updateTask(t.id, { when: date, title });
+          continue;
+        }
+        const tpl = matchTemplate(title, this.data.templates.filter((x) => x.title.toLowerCase().split(/\s+/)[0] === word.toLowerCase()));
+        if (!tpl) continue;
+        const n = this.addTask({ title, when: date, notes: e.terminal ? `Terminal: ${e.terminal}` : '',
+          checklist: tpl.items.map((x) => ({ id: uid(), title: x, done: false })) });
+        ids[kind] = n.id;
+        changed = true;
+      }
+      if (changed) e.todoIds = ids;
+    });
+  }
+
   lastVisit(port, excludeId = null) {
     const key = (s) => (s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
     const k = key(port);
     if (!k) return null;
     return this.data.portLog
       .filter((e) => e.id !== excludeId && key(e.port) === k)
-      .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt)[0] || null;
+      .sort((a, b) => (b.arrival || b.departure || '').localeCompare(a.arrival || a.departure || '') || b.createdAt - a.createdAt)[0] || null;
   }
 
   // Fill an entry from the last visit: port set-up carries over, and last time's

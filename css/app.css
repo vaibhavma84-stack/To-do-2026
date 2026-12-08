@@ -478,3 +478,12 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .imp-notes { font-size: 13px; }
 .imp-go { display: block; width: 100%; margin: 16px 0 calc(8px + env(safe-area-inset-bottom)); padding: 14px; border-radius: 12px; background: var(--accent); color: var(--accent-text); font-weight: 600; text-align: center; font-size: 17px; }
 .imp-go:disabled { opacity: 0.4; }
+
+/* port calls */
+.log-top .chev { margin-left: auto; }
+.log-dates { color: var(--text); font-size: 15px; margin-top: 2px; }
+.lf input.lf-time { flex: 0 0 auto; width: 82px; -webkit-appearance: none; appearance: none; min-height: 34px; }
+.lf-val { flex: 1; min-width: 0; text-align: right; font-size: 16px; padding: 8px 0; overflow-wrap: anywhere; }
+.pc-sub { color: var(--text2); margin: -6px 4px 8px 44px; }
+.pc-notes { padding: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.muted.small { font-size: 13px; }
