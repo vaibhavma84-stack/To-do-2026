@@ -2,6 +2,7 @@
 // Nothing is sent anywhere.
 import { todayStr, nextRepeat, isDate, addDays, diffDays } from './dates.js';
 import { fixCaps, cleanWord, DEFAULT_CAPS, DEFAULT_MEANINGS } from './text.js';
+import { certDefaults } from './certs.js';
 import { BUILT_IN_TEMPLATES, BUILT_IN_REV, BUILT_IN_ADDED, matchTemplate } from './templates.js';
 
 export const STORAGE_KEY = 'todo2026.v1';
@@ -13,10 +14,11 @@ export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().to
 // templates: saved checklists, [{ id, title, items: [text] }].
 // portLog: one entry per port call (see LOG_FIELDS).
 export const emptyData = () => ({
-  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [], portLog: [],
+  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [], portLog: [], certificates: [],
   settings: {
     theme: 'system', installHintDismissed: false,
     capsWords: [...DEFAULT_CAPS], capsMeanings: { ...DEFAULT_MEANINGS }, capsApplied: true,
+    certNotice: 30, // days before a certificate's survey or expiry that its to-do starts
   },
 });
 
@@ -48,7 +50,8 @@ export function normalize(d) {
   const base = emptyData();
   if (!d || typeof d !== 'object') return base;
   const out = { ...base, ...d };
-  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog']) if (!Array.isArray(out[k])) out[k] = [];
+  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog', 'certificates']) if (!Array.isArray(out[k])) out[k] = [];
+  out.certificates = out.certificates.filter((c) => c && c.id).map((c) => ({ ...certDefaults(), ...c }));
   out.portLog = out.portLog.filter((e) => e && e.id).map((e) => {
     // Entries from before arrival and departure dates had one date: the arrival.
     const { date, ...rest } = e;
@@ -565,6 +568,98 @@ export class Store {
     this.batch(() => {
       for (const e of this.data.portLog) if ((e.departure || e.arrival || '') >= today) this.syncPortCall(e.id);
     });
+  }
+
+  // ---- Certificates ----
+
+  cert(id) { return this.data.certificates.find((c) => c.id === id); }
+
+  addCert(fields = {}) {
+    const c = { ...certDefaults(), id: uid(), createdAt: Date.now(), ...fields };
+    c.name = this.caps(c.name);
+    this.data.certificates.push(c);
+    this.syncCert(c.id);
+    this.save();
+    return c;
+  }
+
+  updateCert(id, patch, sync = true) {
+    const c = this.cert(id);
+    if (!c) return null;
+    Object.assign(c, patch, { updatedAt: Date.now() });
+    if (sync) this.syncCert(id);
+    this.save();
+    return c;
+  }
+
+  deleteCert(id) {
+    this.syncCert(id, true);
+    this.data.certificates = this.data.certificates.filter((c) => c.id !== id);
+    this.save();
+  }
+
+  // Each certificate's survey/endorsement and expiry go on the to-do list: "Renew X" with
+  // the expiry date as its deadline, and "X: survey / endorsement" with the survey date,
+  // each starting certNotice days before. They move when the dates change; removed
+  // (unless started) when a date is cleared or the certificate deleted. One you trash
+  // yourself isn't made again for the same date.
+  syncCert(id, removing = false) {
+    const c = this.cert(id);
+    if (!c) return;
+    const notice = +this.data.settings.certNotice || 30;
+    const today = this.today();
+    const ids = { ...(c.todoIds || {}) };
+    const specs = [
+      { key: 'expiry', date: c.expiry, title: this.caps(`Renew ${c.name}`) },
+      { key: 'survey', date: c.survey && c.survey !== c.expiry ? c.survey : null, title: this.caps(`${c.name}: survey / endorsement`) },
+    ];
+    this.batch(() => {
+      for (const sp of specs) {
+        const t = ids[sp.key] && this.task(ids[sp.key]);
+        if (removing || !isDate(sp.date) || !c.name.trim()) {
+          if (t && t.status === 'open' && !t.trashed && !t.checklist.some((x) => x.done)) this.trashTask(t.id);
+          delete ids[sp.key];
+          continue;
+        }
+        let when = addDays(sp.date, -notice);
+        if (when < today) when = today;
+        if (t) {
+          if (t.trashed && t.deadline === sp.date) continue;
+          if (t.status === 'open' && !t.trashed) {
+            if (t.deadline !== sp.date || t.title !== sp.title) this.updateTask(t.id, { deadline: sp.date, when, title: sp.title });
+            continue;
+          }
+          // Done (or trashed) for an earlier date: a new date gets a new to-do.
+          if (t.deadline === sp.date) continue;
+        }
+        const notes = [c.number && `Certificate no: ${c.number}`, c.issuedBy && `Issued by: ${c.issuedBy}`].filter(Boolean).join('\n');
+        ids[sp.key] = this.addTask({ title: sp.title, when, deadline: sp.date, notes, tags: ['Certificates'] }).id;
+      }
+      c.todoIds = ids;
+    });
+  }
+
+  // From certs.js buildCerts. The same certificate (extId) is updated, not added twice.
+  importCerts(list, { dryRun = false } = {}) {
+    const res = { added: 0, updated: 0, unchanged: 0 };
+    const FIELDS = ['name', 'number', 'issuedBy', 'category', 'issued', 'expiry', 'survey', 'remarks'];
+    const run = () => {
+      for (const x of list) {
+        const c = this.data.certificates.find((y) => y.extId && y.extId === x.extId);
+        if (!c) { res.added++; if (!dryRun) this.addCert(Object.fromEntries([...FIELDS, 'extId'].map((k) => [k, x[k] ?? (k in certDefaults() ? certDefaults()[k] : null)]))); continue; }
+        const patch = Object.fromEntries(FIELDS.filter((k) => (x[k] || null) !== (c[k] || null) && !(k === 'name' && this.caps(x.name) === c.name)).map((k) => [k, x[k]]));
+        if (!Object.keys(patch).length) { res.unchanged++; continue; }
+        res.updated++;
+        if (!dryRun) this.updateCert(c.id, patch);
+      }
+    };
+    if (dryRun) run(); else this.batch(run);
+    return res;
+  }
+
+  // After the reminder lead time changes.
+  syncAllCerts() {
+    this.batch(() => this.data.certificates.forEach((c) => this.syncCert(c.id)));
   }
 
   lastVisit(port, excludeId = null) {

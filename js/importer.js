@@ -52,21 +52,21 @@ const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 // The heading row may come after a few title lines: take the first row that names
 // a due date or interval column, or else the first row.
-export function findHeader(rows) {
+export function findHeader(rows, fields = FIELDS) {
   for (let i = 0; i < Math.min(rows.length, 15); i++) {
     const cells = rows[i].map(norm);
-    const hits = FIELDS.filter((f) => cells.some((c) => f.words.some((w) => c === w || c.startsWith(w + ' ') || c.endsWith(' ' + w)))).length;
+    const hits = fields.filter((f) => cells.some((c) => f.words.some((w) => c === w || c.startsWith(w + ' ') || c.endsWith(' ' + w)))).length;
     if (hits >= 2) return i;
   }
   return 0;
 }
 
 // field key -> column index (or -1). Exact heading matches win over partial ones.
-export function guessColumns(header) {
+export function guessColumns(header, fields = FIELDS) {
   const cells = header.map(norm);
   const used = new Set();
   const map = {};
-  for (const f of FIELDS) {
+  for (const f of fields) {
     let best = -1;
     let bestScore = 0;
     cells.forEach((c, i) => {
