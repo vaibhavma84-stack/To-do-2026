@@ -74,10 +74,22 @@ export class Store {
     this.clock = clock;
     this.listeners = new Set();
     this.data = this.load();
+    const seed = (list) => this.data.templates.push(...list.map((t) => ({ id: uid(), title: t.title, items: [...t.items], ...(t.portCall ? { portCall: { ...t.portCall } } : {}) })));
+    const keyed = BUILT_IN_TEMPLATES.filter((t) => t.key).map((t) => t.key);
     if (!this.data.settings.templatesSeeded) {
       // First run with checklists: add the built-in ones (once, so deleted ones stay deleted).
-      this.data.templates.push(...BUILT_IN_TEMPLATES.map((t) => ({ id: uid(), title: t.title, items: [...t.items] })));
+      seed(BUILT_IN_TEMPLATES);
       this.data.settings.templatesSeeded = true;
+      this.data.settings.seededKeys = keyed;
+    } else {
+      const have = this.data.settings.seededKeys || [];
+      const fresh = BUILT_IN_TEMPLATES.filter((t) => t.key && !have.includes(t.key));
+      if (fresh.length) {
+        seed(fresh);
+        this.data.settings.seededKeys = [...have, ...fresh.map((t) => t.key)];
+        this.syncComingPortCalls();
+        this.save();
+      }
     }
     if (!this.data.settings.capsApplied) {
       // Data saved before the capitalisation list existed: fix it once.
@@ -481,39 +493,61 @@ export class Store {
   }
 
   // The most recent other entry for the same port (names compared loosely).
-  // A port call puts its Arrival and Departure checklists on the to-do list, scheduled
-  // for the arrival and departure dates: one to-do each, such as "Arrival Immingham",
-  // with the items of the "Arrival Immingham" checklist (or else "Arrival").
-  // Changing a date moves the to-do; clearing it (or deleting the port call) removes
-  // the to-do unless you've ticked something in it. A to-do you trash isn't made again.
+  // A port call puts checklists on the to-do list, each as one to-do with its items:
+  // - Arrival / Departure, on the arrival and departure dates, such as "Arrival Immingham"
+  //   (the "Arrival Immingham" checklist if there is one, or else "Arrival");
+  // - every checklist set to be added to port calls (portCall), on its day, such as
+  //   "Cargo Readiness – Before Arrival (Immingham)" the day before arrival.
+  // Changing a date moves the to-do; clearing it (or deleting the port call, or turning
+  // the checklist's port call setting off) removes the to-do unless you've ticked
+  // something in it. A to-do you trash isn't made again.
   syncPortCall(id, removing = false) {
     const e = this.logEntry(id);
     if (!e) return;
     const ids = { ...(e.todoIds || {}) };
+    const port = e.port.trim();
+    const specs = [];
+    for (const [kind, word] of [['arrival', 'Arrival'], ['departure', 'Departure']]) {
+      const title = this.caps(`${word} ${port}`);
+      specs.push({ key: kind, date: e[kind], title,
+        template: () => matchTemplate(title, this.data.templates.filter((x) => x.title.toLowerCase().split(/\s+/)[0] === word.toLowerCase())) });
+    }
+    for (const tpl of this.data.templates.filter((x) => x.portCall)) {
+      const base = e[tpl.portCall.to];
+      specs.push({ key: `tpl:${tpl.id}`, date: isDate(base) ? addDays(base, tpl.portCall.days || 0) : null,
+        title: `${tpl.title} (${port})`, template: () => tpl });
+    }
+    // Checklists no longer added to port calls.
+    for (const key of Object.keys(ids)) if (!specs.some((sp) => sp.key === key)) specs.push({ key, date: null });
     let changed = false;
     this.batch(() => {
-      for (const [kind, word] of [['arrival', 'Arrival'], ['departure', 'Departure']]) {
-        const date = removing ? null : e[kind];
-        const port = e.port.trim();
-        const t = ids[kind] && this.task(ids[kind]);
-        if (!isDate(date) || !port) {
+      for (const sp of specs) {
+        const t = ids[sp.key] && this.task(ids[sp.key]);
+        if (removing || !isDate(sp.date) || !port) {
           if (t && t.status === 'open' && !t.trashed && !t.checklist.some((c) => c.done)) this.trashTask(t.id);
-          if (ids[kind]) { delete ids[kind]; changed = true; }
+          if (ids[sp.key]) { delete ids[sp.key]; changed = true; }
           continue;
         }
-        const title = this.caps(`${word} ${port}`);
-        if (ids[kind]) {
-          if (t && !t.trashed && t.status === 'open' && (t.when !== date || t.title !== title)) this.updateTask(t.id, { when: date, title });
+        if (ids[sp.key]) {
+          if (t && !t.trashed && t.status === 'open' && (t.when !== sp.date || t.title !== sp.title)) this.updateTask(t.id, { when: sp.date, title: sp.title });
           continue;
         }
-        const tpl = matchTemplate(title, this.data.templates.filter((x) => x.title.toLowerCase().split(/\s+/)[0] === word.toLowerCase()));
+        const tpl = sp.template();
         if (!tpl) continue;
-        const n = this.addTask({ title, when: date, notes: e.terminal ? `Terminal: ${e.terminal}` : '',
+        const n = this.addTask({ title: sp.title, when: sp.date, notes: e.terminal ? `Terminal: ${e.terminal}` : '',
           checklist: tpl.items.map((x) => ({ id: uid(), title: x, done: false })) });
-        ids[kind] = n.id;
+        ids[sp.key] = n.id;
         changed = true;
       }
       if (changed) e.todoIds = ids;
+    });
+  }
+
+  // After a checklist's port call setting changes: update port calls still to come.
+  syncComingPortCalls() {
+    const today = this.today();
+    this.batch(() => {
+      for (const e of this.data.portLog) if ((e.departure || e.arrival || '') >= today) this.syncPortCall(e.id);
     });
   }
 
@@ -543,12 +577,18 @@ export class Store {
 
   template(id) { return this.data.templates.find((t) => t.id === id); }
 
-  saveTemplate({ id, title, items }) {
+  // portCall: { to: 'arrival' | 'departure', days } adds the checklist to every port call's
+  // to-dos, that many days from the arrival or departure date; null for no.
+  saveTemplate({ id, title, items, portCall }) {
     title = this.caps(cleanWord(title));
     items = items.map((x) => this.caps(x.trim())).filter(Boolean);
     let t = id && this.template(id);
     if (t) Object.assign(t, { title, items });
     else { t = { id: uid(), title, items }; this.data.templates.push(t); }
+    if (portCall !== undefined) {
+      if (portCall) t.portCall = { to: portCall.to, days: +portCall.days || 0 };
+      else delete t.portCall;
+    }
     this.save();
     return t;
   }

@@ -664,7 +664,7 @@ function checklistsView() {
   const tpls = data().templates.slice().sort((a, b) => a.title.localeCompare(b.title));
   return topbar() + viewTitle('checklists')
     + (tpls.length
-      ? `<div class="card">${tpls.map((t) => `<button type="button" class="srow" data-act="tplOpen" data-id="${t.id}">${icon('checklist', 'c-checklists')}<span>${esc(t.title)}<br><span class="caps-meaning">${plural(t.items.length, 'item')}</span></span>${icon('chevron', 'chev')}</button>`).join('')}</div>`
+      ? `<div class="card">${tpls.map((t) => `<button type="button" class="srow" data-act="tplOpen" data-id="${t.id}">${icon('checklist', 'c-checklists')}<span>${esc(t.title)}<br><span class="caps-meaning">${plural(t.items.length, 'item')}${t.portCall ? ` · ${esc(PORT_CALL_DAYS.find(([v]) => v === pcValue(t.portCall))?.[1] || 'Port calls')}` : ''}</span></span>${icon('chevron', 'chev')}</button>`).join('')}</div>`
       : empty('checklist', 'No checklists yet', 'Tap + to make one.'))
     + `<p class="hint">Tap a checklist to add it as a to-do, with every item ready to tick off. Typing a checklist's name in a new to-do (“arrival immingham tomorrow”) adds it too.</p>`;
 }
@@ -690,6 +690,12 @@ function templateMenu(id) {
   ]);
 }
 
+const PORT_CALL_DAYS = [
+  ['', 'No'], ['arrival:-2', '2 days before arrival'], ['arrival:-1', 'Day before arrival'], ['arrival:0', 'Arrival day'],
+  ['departure:-1', 'Day before departure'], ['departure:0', 'Departure day'],
+];
+const pcValue = (pc) => (pc ? `${pc.to}:${pc.days || 0}` : '');
+
 function editTemplate(id = null, preset = null) {
   const tpl = id ? store.template(id) : preset || { title: '', items: [] };
   openSheet({
@@ -697,7 +703,9 @@ function editTemplate(id = null, preset = null) {
     html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">${id ? 'Edit Checklist' : 'New Checklist'}</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
       <input class="in-field tpl-title" type="text" placeholder="Name, e.g. Arrival Immingham" value="${esc(tpl.title)}" autocomplete="off">
       <textarea class="in-field tpl-items" rows="14" placeholder="One item per line">${esc(tpl.items.join('\n'))}</textarea>
-      <p class="hint">One item per line. Changes apply to to-dos you add from now on.</p>`,
+      <p class="hint">One item per line. Changes apply to to-dos you add from now on.</p>
+      <div class="card"><label class="srow">${icon('anchor', 'c-portlog')}<span>Add to port calls</span><select class="tpl-pc">${PORT_CALL_DAYS.map(([v, l]) => `<option value="${v}" ${v === pcValue(tpl.portCall) ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      <p class="hint">Adds this checklist to your to-dos for every port call, on the day you choose.</p>`,
     mount: (el, sh) => {
       const ti = el.querySelector('.tpl-title');
       if (!id) ti.focus();
@@ -709,8 +717,12 @@ function editTemplate(id = null, preset = null) {
         if (!title) { toast('Give the checklist a name'); return; }
         // Read the boxes before closing, while the last word is fixed on leaving them.
         const items = el.querySelector('.tpl-items').value.split('\n');
+        const pc = el.querySelector('.tpl-pc').value;
+        const portCall = pc ? { to: pc.split(':')[0], days: +pc.split(':')[1] } : null;
+        const before = pcValue(tpl.portCall);
         sh.close();
-        store.saveTemplate({ id, title, items });
+        store.saveTemplate({ id, title, items, portCall });
+        if (pc !== before) store.syncComingPortCalls();
         toast(id ? 'Checklist saved' : `“${store.caps(title)}” added to Checklists`);
       });
     },
@@ -798,7 +810,8 @@ function portCallView(id) {
   const a = parseFloat(e.densityExpected);
   const b = parseFloat(e.densityObserved);
   const diff = !isNaN(a) && !isNaN(b) ? (b === a ? 'Same as pre-arrival' : `${Math.abs(b - a).toFixed(3)} ${b > a ? 'higher' : 'lower'} than pre-arrival`) : '';
-  const todos = ['arrival', 'departure'].map((k) => e.todoIds?.[k] && store.task(e.todoIds[k])).filter((t) => t && !t.trashed);
+  const todos = Object.values(e.todoIds || {}).map((tid) => store.task(tid)).filter((t) => t && !t.trashed)
+    .sort((x, y) => (x.when || '').localeCompare(y.when || ''));
   const others = sortedLog(data().portLog).filter((x) => x.id !== e.id && x.port.trim().toLowerCase() === e.port.trim().toLowerCase() && e.port.trim());
   return topbar('portlog', `<button type="button" class="text-btn strong" data-act="logOpen" data-id="${e.id}">Edit</button>`)
     + `<h1 class="vtitle">${icon('anchor', 'c-portlog')}<span>${esc(e.port) || '<span class="muted">No port</span>'}</span></h1>
@@ -902,8 +915,8 @@ function openLog(id) {
       if (port && port === port.toLowerCase()) store.updateLog(lid, { port: store.caps(port.replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())) });
       const before = { ...(e().todoIds || {}) };
       store.syncPortCall(lid);
-      const added = ['arrival', 'departure'].filter((k) => e().todoIds?.[k] && e().todoIds[k] !== before[k]).map((k) => store.task(e().todoIds[k]));
-      if (added.length) toast(`Added ${added.map((t) => `${t.title} (${D.whenLabel(t.when, store.today())})`).join(' and ')} to your to-dos`);
+      const added = Object.entries(e().todoIds || {}).filter(([k, v]) => v !== before[k]).map(([, v]) => store.task(v)).filter(Boolean);
+      if (added.length) toast(`Added ${plural(added.length, 'checklist')} to your to-dos`);
       if (isNew) go(`portlog/${lid}`);
     },
     mount: (el, sh) => {

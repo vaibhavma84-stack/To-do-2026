@@ -487,3 +487,4 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .pc-sub { color: var(--text2); margin: -6px 4px 8px 44px; }
 .pc-notes { padding: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .muted.small { font-size: 13px; }
+.srow .tpl-pc { margin-left: auto; border: 0; background: var(--bg2); border-radius: 8px; padding: 6px 8px; font-size: 15px; max-width: 55%; }

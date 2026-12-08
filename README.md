@@ -94,7 +94,13 @@ With an arrival date, the **Arrival** checklist is added to your to-dos for that
 one to-do, such as "Arrival Immingham" (it uses a checklist named for the port, like
 "Arrival Immingham", if you have one). The same goes for the **Departure** checklist on the
 departure date. Changing a date moves the to-do; clearing it or deleting the port call
-removes the to-do unless you've ticked something in it. **Export** saves the log
+removes the to-do unless you've ticked something in it.
+
+Any checklist can be added to every port call: edit it in Checklists and set **Add to port
+calls** (2 days before arrival, day before arrival, arrival day, day before departure or
+departure day). Two built-in checklists from the cargo readiness form come set up:
+**Cargo Readiness – Before Arrival** (day before arrival) and **Cargo Readiness – On
+Arrival** (arrival day). **Export** saves the log
 as a spreadsheet file (CSV). Quick Find searches it too.
 
 ### ShipPalm jobs
