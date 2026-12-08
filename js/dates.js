@@ -113,7 +113,9 @@ const MON = { jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3,
 const alt = (o) => Object.keys(o).sort((a, b) => b.length - a.length).join('|');
 const WD_ALT = alt(WD);
 const MON_ALT = alt(MON);
-const PHRASE = `(?:today|tonight|this evening|tomorrow|tmrw|someday|next week|next month|` +
+// Tomorrow, as it often gets typed in a hurry.
+const TOMORROW = /^(?:tomorrow|tommorow|tommorrow|tomorow|tomorro|tmrw|tmr|tmw|tomo|2moro|2morrow)$/;
+const PHRASE = `(?:today|tonight|this evening|tomorrow|tommorow|tommorrow|tomorow|tomorro|tmrw|tmr|tmw|tomo|2moro|2morrow|someday|next week|next month|` +
   `in \\d+ (?:days?|weeks?|months?)|(?:next |this )?(?:${WD_ALT})|\\d{4}-\\d{2}-\\d{2}|` +
   `(?:${MON_ALT}) \\d{1,2}(?:st|nd|rd|th)?|\\d{1,2}(?:st|nd|rd|th)? (?:${MON_ALT}))`;
 
@@ -129,7 +131,7 @@ export function resolvePhrase(phrase, today) {
   const p = phrase.toLowerCase().trim().replace(/\s+/g, ' ');
   if (p === 'today') return { date: today };
   if (p === 'tonight' || p === 'this evening') return { date: today, evening: true };
-  if (p === 'tomorrow' || p === 'tmrw') return { date: addDays(today, 1) };
+  if (TOMORROW.test(p)) return { date: addDays(today, 1) };
   if (p === 'someday') return { date: 'someday' };
   if (p === 'next week') return { date: nextMonday(today) };
   if (p === 'next month') return { date: fmt(new Date(parse(today).getFullYear(), parse(today).getMonth() + 1, 1)) };

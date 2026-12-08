@@ -3,6 +3,7 @@ import * as V from './views.js';
 import * as D from './dates.js';
 import { buildICS } from './ics.js';
 import { setupGestures } from './gestures.js';
+import { fixCaps, splitJobs, cleanJob } from './text.js';
 
 // ---------- setup ----------
 
@@ -280,7 +281,7 @@ function pickTags(current, onChange, { onDone, title = 'Tags' } = {}) {
       const list = el.querySelector('.tag-list');
       const input = el.querySelector('input');
       const add = () => {
-        const name = input.value.trim().replace(/^#/, '');
+        const name = store.caps(input.value.trim().replace(/^#/, ''));
         if (!name) return;
         store.registerTags([name]);
         sel.add(name);
@@ -702,6 +703,15 @@ function settingsView() {
       <button type="button" class="srow" data-act="calendarAll">${icon('calendar', 'c-upcoming')}<span>Send reminders &amp; deadlines to Apple Calendar</span>${icon('chevron', 'chev')}</button>
     </div>
     <p class="hint">iPhone lets a web app show notifications only while it is open. Apple Calendar alerts you any time, so send your reminders there too. Each reminder becomes an event with an alert, and each deadline an all-day event with alerts at 9 am the day before and on the day. Send them again after you change dates. Calendar adds a new copy rather than updating the old one, so delete the old copy in Calendar.</p>
+    <h2 class="section">Always capitalise</h2>
+    <div class="card">
+      ${d.settings.capsWords.map((w, i) => {
+        const m = d.settings.capsMeanings[w.toLowerCase()];
+        return `<div class="srow">${icon('edit', 'c-muted')}<span><span class="caps-word">${esc(w)}</span>${m ? `<br><span class="caps-meaning">${esc(m)}</span>` : ''}</span><button type="button" class="ci-del" data-act="capsRemove" data-i="${i}" aria-label="Remove ${esc(w)}">${icon('x')}</button></div>`;
+      }).join('')}
+      <div class="srow caps-add"><span><input type="text" class="caps-in" placeholder="Add a word, e.g. COC" autocomplete="off" autocapitalize="characters" data-nocaps="1"><input type="text" class="caps-in caps-mean" placeholder="What it means (optional)" autocomplete="off" data-nocaps="1"></span><button type="button" class="text-btn strong" data-act="capsAdd">Add</button></div>
+    </div>
+    <p class="hint">These words are written exactly like this, whatever case you type them in: in to-dos, notes, checklists, tags, and project and area names. Adding a word also fixes what you've already written. Quick Find matches a short form and its meaning, so searching “garbage” finds GRB.</p>
     <h2 class="section">Tags</h2>
     <div class="card">${tags.length ? tags.map((t) => `<button type="button" class="srow" data-act="tagMenu" data-tag="${esc(t)}">${icon('tag', 'c-muted')}<span>${esc(t)}</span>${icon('chevron', 'chev')}</button>`).join('') : '<div class="srow muted">No tags yet.</div>'}</div>
     <h2 class="section">Backup</h2>
@@ -950,13 +960,18 @@ function destinationLabel(f) {
 
 function newTask(defaults = {}) {
   const today = store.today();
+  // One sentence can hold several jobs: "tomorrow complete cargo plan and bwrb" adds two
+  // to-dos for tomorrow. The date, deadline and tags apply to each. "Keep as one" turns this off.
+  let keepOne = false;
   const build = (titleText, notesText) => {
     const p = D.parseQuick(titleText, today);
-    const f = { ...defaults, title: p.title, notes: notesText.trim() };
+    const f = { ...defaults, notes: notesText.trim() };
     if (p.when) { f.when = p.when; f.evening = p.evening; }
     if (p.deadline) f.deadline = p.deadline;
     if (p.tags.length) f.tags = [...new Set([...(defaults.tags || []), ...p.tags])];
-    return { f, p };
+    const jobs = splitJobs(p.title);
+    const titles = (keepOne || jobs.length < 2 ? [cleanJob(p.title)] : jobs).map((x) => store.caps(x));
+    return { f: { ...f, title: titles[0] || '' }, titles, split: jobs.length > 1, p };
   };
   openSheet({
     cls: 'quick',
@@ -964,35 +979,43 @@ function newTask(defaults = {}) {
       <div class="qe"><div class="qe-row"><span class="check"></span><input class="qe-title" type="text" placeholder="New To-Do" enterkeyhint="done" autocomplete="off" autocapitalize="sentences"></div>
       <textarea class="qe-notes" rows="2" placeholder="Notes"></textarea>
       <div class="qe-preview"></div>
-      <div class="hint">Type dates and tags in the title: “tomorrow”, “friday”, “tonight”, “in 3 days”, “by 15 jan”, “#home”.</div></div>`,
+      <div class="hint">Type dates and tags in the title: “tomorrow”, “friday”, “tonight”, “in 3 days”, “by 15 jan”, “#home”. Several jobs at once: “tomorrow complete cargo plan and BWRB”.</div></div>`,
     mount: (el, sh) => {
       const ti = el.querySelector('.qe-title');
       const no = el.querySelector('.qe-notes');
       const pv = el.querySelector('.qe-preview');
       ti.focus();
       const preview = () => {
-        const { f, p } = build(ti.value, no.value);
+        const { f, p, titles, split } = build(ti.value, no.value);
         const chips = [`<span class="m-list">${icon('list')}${esc(destinationLabel(f))}</span>`];
         if (p.deadline) chips.push(`<span class="m-dl">${icon('flag')}${esc(D.deadlineLabel(p.deadline, today))}</span>`);
         for (const tag of f.tags || []) chips.push(`<span class="m-tag">${esc(tag)}</span>`);
-        pv.innerHTML = chips.join('');
+        let jobs = '';
+        if (split) {
+          jobs = keepOne
+            ? `<div class="qe-jobs"><span class="muted">Adding as one to-do.</span> <button type="button" class="text-btn" data-x="split">Split into separate to-dos</button></div>`
+            : `<div class="qe-jobs"><div class="qe-jobs-head">Adds ${titles.length} to-dos:<button type="button" class="text-btn" data-x="one">Keep as one</button></div>${titles.map((x) => `<div class="qe-job"><span class="check"></span>${esc(x)}</div>`).join('')}</div>`;
+        }
+        pv.innerHTML = `<div class="qe-chips">${chips.join('')}</div>${jobs}`;
       };
       preview();
       ti.addEventListener('input', preview);
       autosize(no);
       no.addEventListener('input', () => autosize(no));
       const add = () => {
-        const { f } = build(ti.value, no.value);
+        const { f, titles } = build(ti.value, no.value);
         sh.close();
         if (!f.title && !f.notes) return;
-        const t = store.addTask(f);
-        toast(`Added to ${destinationLabel(t)}`);
+        let t;
+        store.batch(() => { for (const title of titles) t = store.addTask({ ...f, title }); });
+        toast(titles.length > 1 ? `Added ${titles.length} to-dos to ${destinationLabel(t)}` : `Added to ${destinationLabel(t)}`);
       };
       ti.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
       el.addEventListener('click', (e) => {
         const b = e.target.closest('[data-x]');
         if (!b) return;
-        if (b.dataset.x === 'add') add(); else sh.close();
+        const x = b.dataset.x;
+        if (x === 'one' || x === 'split') { keepOne = x === 'one'; preview(); ti.focus(); } else if (x === 'add') add(); else sh.close();
       });
     },
   });
@@ -1236,6 +1259,18 @@ const actions = {
   theme: (b) => { store.setSetting('theme', b.dataset.v); applyTheme(); },
   export: () => exportBackup(),
   calendarAll: () => sendToCalendar(data().tasks),
+  capsAdd: () => {
+    const w = main.querySelector('.caps-in').value.trim();
+    const m = main.querySelector('.caps-mean').value.trim();
+    if (!w) return;
+    store.setCapsWords([...data().settings.capsWords, w], m ? { [w]: m } : {});
+    toast(`“${w}” will always be written like this`);
+  },
+  capsRemove: (b) => {
+    const words = data().settings.capsWords.slice();
+    words.splice(+b.dataset.i, 1);
+    store.setCapsWords(words);
+  },
   allowNotifications: () => askForNotifications(),
   selectStart: () => { S.sel = new Set(); render(); },
   selectDone: () => endSelect(),
@@ -1301,6 +1336,32 @@ main.addEventListener('click', (e) => {
   else if (a.dataset.go !== undefined) go(a.dataset.go);
   else if (actions[a.dataset.act]) actions[a.dataset.act](a, e);
 });
+
+// Always-capitalised words, fixed in any text box as you type: a word is fixed once
+// you type a space or punctuation after it, and the last word when you leave the box.
+// This runs before the box's own handlers, so they save the fixed text.
+const typed = (el) => el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && el.type === 'text')) && !el.dataset.nocaps;
+
+function fixField(el, live) {
+  const words = data().settings.capsWords;
+  const before = el.value;
+  const after = fixCaps(before, words, { live });
+  if (after === before) return false;
+  // Same length, since only letter case changes, so the cursor can stay where it was.
+  const { selectionStart: s, selectionEnd: e } = el;
+  el.value = after;
+  if (document.activeElement === el && after.length === before.length) el.setSelectionRange(s, e);
+  return true;
+}
+
+document.addEventListener('input', (e) => { if (typed(e.target)) fixField(e.target, true); }, true);
+document.addEventListener('focusout', (e) => {
+  if (typed(e.target) && fixField(e.target, false)) e.target.dispatchEvent(new Event('input', { bubbles: true }));
+}, true);
+document.addEventListener('keydown', (e) => {
+  // Enter often saves straight away, so fix the last word first.
+  if (e.key === 'Enter' && typed(e.target) && fixField(e.target, false)) e.target.dispatchEvent(new Event('input', { bubbles: true }));
+}, true);
 
 main.addEventListener('change', (e) => {
   if (e.target.dataset.act === 'import' && e.target.files[0]) {

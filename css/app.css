@@ -413,3 +413,15 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .time-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
 .time-grid .chip { text-align: center; padding: 10px; font-size: 15px; }
 .repeat-custom input[type="time"] { width: auto; flex: 1; text-align: left; }
+
+.caps-word { font-weight: 600; letter-spacing: 0.02em; }
+.caps-in { flex: 1; border: 0; outline: 0; background: transparent; padding: 0; font-size: 17px; }
+.caps-meaning { font-size: 13px; color: var(--text2); }
+.caps-add > span { display: flex; flex-direction: column; gap: 8px; }
+.qe-chips { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.qe-preview { display: block; }
+.qe-jobs { margin-top: 10px; font-size: 14px; color: var(--text); }
+.qe-jobs .text-btn { font-size: 14px; padding: 4px 0 4px 8px; }
+.qe-jobs-head { display: flex; align-items: center; justify-content: space-between; color: var(--text2); }
+.qe-job { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 15px; }
+.qe-job .check { width: 16px; height: 16px; margin: 0; }

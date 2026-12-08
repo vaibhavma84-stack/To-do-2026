@@ -1,14 +1,20 @@
 // The data store: one JSON document kept in localStorage on the phone.
 // Nothing is sent anywhere.
 import { todayStr, nextRepeat, isDate, addDays, diffDays } from './dates.js';
+import { fixCaps, cleanWord, DEFAULT_CAPS, DEFAULT_MEANINGS } from './text.js';
 
 export const STORAGE_KEY = 'todo2026.v1';
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
+// capsWords: words always written a set way (see text.js).
+// capsApplied: whether text saved before that list existed has been fixed yet.
 export const emptyData = () => ({
   version: 1, tasks: [], projects: [], areas: [], tags: [],
-  settings: { theme: 'system', installHintDismissed: false },
+  settings: {
+    theme: 'system', installHintDismissed: false,
+    capsWords: [...DEFAULT_CAPS], capsMeanings: { ...DEFAULT_MEANINGS }, capsApplied: true,
+  },
 });
 
 const taskDefaults = () => ({
@@ -32,6 +38,9 @@ export function normalize(d) {
   out.areas = out.areas.filter((a) => a && a.id);
   out.tags = [...new Set(out.tags.filter((t) => typeof t === 'string'))];
   out.settings = { ...base.settings, ...(d.settings || {}) };
+  if (!Array.isArray(out.settings.capsWords)) out.settings.capsWords = [...DEFAULT_CAPS];
+  if (!out.settings.capsMeanings || typeof out.settings.capsMeanings !== 'object') out.settings.capsMeanings = { ...DEFAULT_MEANINGS };
+  if (!d.settings || d.settings.capsApplied === undefined) out.settings.capsApplied = false;
   return out;
 }
 
@@ -43,9 +52,58 @@ export class Store {
     this.clock = clock;
     this.listeners = new Set();
     this.data = this.load();
+    if (!this.data.settings.capsApplied) {
+      // Data saved before the capitalisation list existed: fix it once.
+      this.applyCaps();
+      this.data.settings.capsApplied = true;
+      if (this.data.tasks.length || this.data.projects.length) this.save();
+    }
   }
 
   today() { return todayStr(this.clock()); }
+
+  // ---- Always-capitalised words ----
+
+  caps(text) { return fixCaps(text, this.data.settings.capsWords); }
+
+  fixTaskText(t) {
+    t.title = this.caps(t.title);
+    t.notes = this.caps(t.notes);
+    t.checklist = (t.checklist || []).map((c) => ({ ...c, title: this.caps(c.title) }));
+    t.tags = (t.tags || []).map((x) => this.caps(x));
+  }
+
+  // Fix every saved title, note, checklist item, tag and name.
+  applyCaps() {
+    const d = this.data;
+    for (const t of d.tasks) { this.fixTaskText(t); t.tags = [...new Set(t.tags)]; }
+    for (const p of d.projects) {
+      p.title = this.caps(p.title);
+      p.notes = this.caps(p.notes);
+      for (const h of p.headings) h.title = this.caps(h.title);
+    }
+    for (const a of d.areas) a.title = this.caps(a.title);
+    d.tags = [...new Set(d.tags.map((x) => this.caps(x)))];
+  }
+
+  // meanings: optional { word: 'what it stands for' } to add or change.
+  setCapsWords(words, meanings = {}) {
+    const seen = new Set();
+    const st = this.data.settings;
+    st.capsWords = words.map(cleanWord).filter((w) => {
+      const k = w.toLowerCase();
+      if (!w || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    const all = { ...st.capsMeanings };
+    for (const [w, m] of Object.entries(meanings)) {
+      if (cleanWord(m)) all[w.toLowerCase()] = cleanWord(m); else delete all[w.toLowerCase()];
+    }
+    st.capsMeanings = Object.fromEntries(Object.entries(all).filter(([k]) => seen.has(k)));
+    this.applyCaps();
+    this.save();
+  }
 
   load() {
     try {
@@ -96,6 +154,7 @@ export class Store {
 
   addTask(fields = {}) {
     const t = { ...taskDefaults(), id: uid(), createdAt: Date.now(), order: nextOrder(this.data.tasks), ...fields };
+    this.fixTaskText(t);
     this.fixTask(t);
     this.data.tasks.push(t);
     this.registerTags(t.tags, false);
@@ -216,6 +275,8 @@ export class Store {
 
   addProject(fields = {}) {
     const p = { ...projectDefaults(), id: uid(), createdAt: Date.now(), order: nextOrder(this.data.projects), ...fields };
+    p.title = this.caps(p.title);
+    p.notes = this.caps(p.notes);
     this.data.projects.push(p);
     this.save();
     return p;
@@ -225,6 +286,8 @@ export class Store {
     const p = this.project(id);
     if (!p) return null;
     Object.assign(p, patch);
+    if ('title' in patch) p.title = this.caps(p.title);
+    if ('notes' in patch) p.notes = this.caps(p.notes);
     if (p.areaId && !this.area(p.areaId)) p.areaId = null;
     if (p.when !== null && p.when !== 'someday' && !isDate(p.when)) p.when = null;
     this.save();
@@ -278,7 +341,7 @@ export class Store {
   addHeading(projectId, title) {
     const p = this.project(projectId);
     if (!p) return null;
-    const h = { id: uid(), title };
+    const h = { id: uid(), title: this.caps(title) };
     p.headings.push(h);
     this.save();
     return h;
@@ -286,7 +349,7 @@ export class Store {
 
   renameHeading(projectId, headingId, title) {
     const h = this.project(projectId)?.headings.find((x) => x.id === headingId);
-    if (h) { h.title = title; this.save(); }
+    if (h) { h.title = this.caps(title); this.save(); }
   }
 
   deleteHeading(projectId, headingId) {
@@ -300,7 +363,7 @@ export class Store {
   // ---- Areas ----
 
   addArea(title) {
-    const a = { id: uid(), title, order: nextOrder(this.data.areas), createdAt: Date.now() };
+    const a = { id: uid(), title: this.caps(title), order: nextOrder(this.data.areas), createdAt: Date.now() };
     this.data.areas.push(a);
     this.save();
     return a;
@@ -308,7 +371,7 @@ export class Store {
 
   renameArea(id, title) {
     const a = this.area(id);
-    if (a) { a.title = title; this.save(); }
+    if (a) { a.title = this.caps(title); this.save(); }
   }
 
   // Deleting an area moves its projects and to-dos to the Trash.
@@ -339,14 +402,15 @@ export class Store {
 
   registerTags(tags, save = true) {
     let changed = false;
-    for (const tag of tags || []) {
+    for (const raw of tags || []) {
+      const tag = this.caps(raw);
       if (tag && !this.data.tags.includes(tag)) { this.data.tags.push(tag); changed = true; }
     }
     if (changed && save) this.save();
   }
 
   renameTag(from, to) {
-    to = to.trim();
+    to = this.caps(to.trim());
     if (!to) return;
     this.data.tags = [...new Set(this.data.tags.map((t) => (t === from ? to : t)))];
     for (const t of this.data.tasks) if (t.tags.includes(from)) t.tags = [...new Set(t.tags.map((x) => (x === from ? to : x)))];
@@ -366,6 +430,7 @@ export class Store {
 
   replaceAll(data) {
     this.data = normalize(data);
+    if (!this.data.settings.capsApplied) { this.applyCaps(); this.data.settings.capsApplied = true; }
     this.save();
   }
 }
