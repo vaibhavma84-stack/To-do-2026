@@ -3,6 +3,7 @@
 // visible in place until you leave the list (they then move to the Logbook).
 import { isDate, addDays, fmt } from './dates.js';
 import { expandQuery } from './text.js';
+import { searchLog } from './portlog.js';
 
 const byOrder = (a, b) => (a.order || 0) - (b.order || 0);
 export const sortTasks = (list) => list.slice().sort(byOrder);
@@ -180,11 +181,12 @@ export function sidebarProjects(d) {
 
 export function search(d, query) {
   const q = query.trim().toLowerCase();
-  if (!q) return { tasks: [], projects: [], areas: [] };
+  if (!q) return { tasks: [], projects: [], areas: [], log: [] };
   // Short forms and what they stand for match each other (BWRB = ballast water record book).
   const qs = expandQuery(q, d.settings && d.settings.capsMeanings);
   const has = (s) => { const t = (s || '').toLowerCase(); return qs.some((x) => t.includes(x)); };
   return {
+    log: searchLog(d.portLog || [], qs).slice(0, 20),
     areas: d.areas.filter((a) => has(a.title)),
     projects: d.projects.filter((p) => !p.trashed && (has(p.title) || has(p.notes))),
     tasks: d.tasks.filter((t) => !t.trashed && (has(t.title) || has(t.notes)

@@ -24,6 +24,7 @@
   --c-trash: #8b8d98;
   --c-area: #5b6472;
   --c-checklists: #d9822b;
+  --c-portlog: #2f6fb3;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   color-scheme: light;
@@ -435,3 +436,35 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .qe-tpl > span { flex: 1; }
 .qe-tpl .ic { width: 18px; height: 18px; }
 .tpl-items { font-size: 16px; line-height: 1.5; }
+
+/* ---------- port log ---------- */
+.c-portlog { color: var(--c-portlog); }
+.logrow { display: block; width: 100%; padding: 12px 14px; }
+.card .logrow + .logrow { border-top: 1px solid var(--line); }
+.logrow:active { background: var(--bg2); }
+.log-top { display: flex; align-items: baseline; gap: 8px; }
+.log-port { flex: 1; font-weight: 600; }
+.log-date { color: var(--text2); font-size: 14px; }
+.log-sub { color: var(--text2); font-size: 14px; margin-top: 2px; }
+.logrow .tmeta { margin-top: 6px; }
+.lcard { padding: 0 14px; overflow: visible; }
+.lf { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 6px 0; }
+.lcard > .lf + .lf, .lcard > .lf + .log-copy + .lf, .lcard > datalist + .log-copy + .lf { border-top: 1px solid var(--line); }
+.lf.column { flex-direction: column; align-items: stretch; padding: 10px 0; }
+.lf-label { color: var(--text2); font-size: 15px; flex: none; max-width: 48%; }
+.lf input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; text-align: right; font-size: 16px; padding: 8px 0; }
+.lf input[type="date"] { -webkit-appearance: none; appearance: none; min-height: 34px; display: flex; justify-content: flex-end; }
+.lf input.short { flex: 0 1 90px; }
+.lf .segmented { margin-left: auto; }
+.segmented.small { padding: 2px; }
+.segmented.small button { padding: 6px 10px; font-size: 14px; flex: none; }
+.yn button { min-width: 52px; }
+.mf-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+.mf-chips .chip { min-width: 52px; text-align: center; }
+.mf-add { display: inline-flex; align-items: center; gap: 4px; }
+.mf-add input { width: 72px; border: 0; outline: 0; background: var(--bg2); border-radius: 14px; padding: 5px 10px; font-size: 14px; text-align: left; }
+.copy-last { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 14px; font-weight: 500; padding: 4px 0 10px; }
+.copy-last .ic { width: 16px; height: 16px; }
+.density-diff { color: var(--text2); font-size: 13px; padding-bottom: 10px; }
+.density-diff:empty { display: none; }
+.log-notes { min-height: 110px; }

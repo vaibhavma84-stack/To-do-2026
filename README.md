@@ -72,6 +72,22 @@ They are general starting points, so edit them to match your ship and company.
 - In a to-do, **Add a Checklist** adds a checklist's items; ••• → **Save as Checklist**
   keeps a to-do's items as a new checklist.
 
+### Port Log
+
+**Port Log** on the main screen keeps one entry per port call:
+
+- **Port:** port, terminal/berth, date, loading or discharging, cargo
+- **Manifold:** connection details, side alongside, manifolds in use (L1, L1A, L2, L2A,
+  L3, V1, V2, or any you add)
+- **Rate & pumps:** average load/discharge rate (m³/h or t/h), pumps used, booster pumps
+  required, cargo heater required, cryogenic or heated cargo
+- **Water density:** pre-arrival and observed, with the difference worked out
+- **Notes**
+
+For a port you've logged before, **Copy from last visit** fills in the set-up, and last
+time's observed density becomes this visit's pre-arrival figure. **Export** saves the log
+as a spreadsheet file (CSV). Quick Find searches it too.
+
 ### Always-capitalised words
 
 BWRB (Ballast Water Record Book), GRB (Garbage Record Book) and DLB (Deck Log Book) are
@@ -117,6 +133,7 @@ npm test                      # unit tests (Node 20+)
 | `js/gestures.js` | Hold-and-drag reordering and swipe actions |
 | `js/ics.js` | Calendar files for reminders and deadlines |
 | `js/text.js` | Always-capitalised words and splitting one line into several jobs |
+| `js/portlog.js` | Port log labels, search and CSV export |
 | `js/templates.js` | Built-in checklists and matching a title to one |
 | `sw.js` | Offline copy of the app. Bump `VERSION` when files change |
 | `tools/make_icons.py` | Draws the app icons |

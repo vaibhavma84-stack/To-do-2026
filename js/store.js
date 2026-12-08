@@ -11,8 +11,9 @@ export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().to
 // capsWords: words always written a set way (see text.js).
 // capsApplied: whether text saved before that list existed has been fixed yet.
 // templates: saved checklists, [{ id, title, items: [text] }].
+// portLog: one entry per port call (see LOG_FIELDS).
 export const emptyData = () => ({
-  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [],
+  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [], portLog: [],
   settings: {
     theme: 'system', installHintDismissed: false,
     capsWords: [...DEFAULT_CAPS], capsMeanings: { ...DEFAULT_MEANINGS }, capsApplied: true,
@@ -30,11 +31,24 @@ const projectDefaults = () => ({
   completedAt: null, trashed: false, headings: [],
 });
 
+// A port log entry. Yes/no answers are true, false, or null (not filled in).
+export const logDefaults = () => ({
+  port: '', terminal: '', date: null, operation: '', cargo: '',
+  manifoldConnection: '', side: '', manifolds: [],
+  rate: '', rateUnit: 'm³/h', pumps: '', booster: null, heater: null, cargoTemp: '',
+  densityExpected: '', densityObserved: '', notes: '',
+});
+
+// What carries over from a previous visit to the same port.
+const CARRY_OVER = ['terminal', 'operation', 'cargo', 'manifoldConnection', 'side', 'manifolds', 'rate', 'rateUnit',
+  'pumps', 'booster', 'heater', 'cargoTemp'];
+
 export function normalize(d) {
   const base = emptyData();
   if (!d || typeof d !== 'object') return base;
   const out = { ...base, ...d };
-  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates']) if (!Array.isArray(out[k])) out[k] = [];
+  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog']) if (!Array.isArray(out[k])) out[k] = [];
+  out.portLog = out.portLog.filter((e) => e && e.id).map((e) => ({ ...logDefaults(), ...e }));
   out.templates = out.templates.filter((t) => t && t.id).map((t) => ({ title: '', items: [], ...t }));
   out.tasks = out.tasks.filter((t) => t && t.id).map((t) => ({ ...taskDefaults(), ...t }));
   out.projects = out.projects.filter((p) => p && p.id).map((p) => ({ ...projectDefaults(), ...p }));
@@ -398,6 +412,53 @@ export class Store {
     }
     this.data.areas = this.data.areas.filter((a) => a.id !== id);
     this.save();
+  }
+
+  // ---- Port log ----
+
+  logEntry(id) { return this.data.portLog.find((e) => e.id === id); }
+
+  addLog(fields = {}) {
+    const e = { ...logDefaults(), id: uid(), date: this.today(), createdAt: Date.now(), updatedAt: Date.now(), ...fields };
+    this.data.portLog.push(e);
+    this.save();
+    return e;
+  }
+
+  updateLog(id, patch) {
+    const e = this.logEntry(id);
+    if (!e) return null;
+    Object.assign(e, patch, { updatedAt: Date.now() });
+    this.save();
+    return e;
+  }
+
+  deleteLog(id) {
+    this.data.portLog = this.data.portLog.filter((e) => e.id !== id);
+    this.save();
+  }
+
+  // The most recent other entry for the same port (names compared loosely).
+  lastVisit(port, excludeId = null) {
+    const key = (s) => (s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    const k = key(port);
+    if (!k) return null;
+    return this.data.portLog
+      .filter((e) => e.id !== excludeId && key(e.port) === k)
+      .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt)[0] || null;
+  }
+
+  // Fill an entry from the last visit: port set-up carries over, and last time's
+  // observed density becomes this time's pre-arrival figure.
+  copyLastVisit(id) {
+    const e = this.logEntry(id);
+    const last = e && this.lastVisit(e.port, id);
+    if (!last) return null;
+    const patch = { port: last.port };
+    for (const k of CARRY_OVER) patch[k] = Array.isArray(last[k]) ? [...last[k]] : last[k];
+    patch.densityExpected = last.densityObserved || last.densityExpected || e.densityExpected;
+    this.updateLog(id, patch);
+    return last;
   }
 
   // ---- Checklist templates ----

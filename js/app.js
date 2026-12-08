@@ -5,6 +5,7 @@ import { buildICS } from './ics.js';
 import { setupGestures } from './gestures.js';
 import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
+import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry } from './portlog.js';
 
 // ---------- setup ----------
 
@@ -30,6 +31,7 @@ const VIEWS = {
   logbook: { title: 'Logbook', icon: 'book' },
   trash: { title: 'Trash', icon: 'trash' },
   checklists: { title: 'Checklists', icon: 'checklist' },
+  portlog: { title: 'Port Log', icon: 'anchor' },
 };
 
 // ---------- small helpers ----------
@@ -71,6 +73,7 @@ const ICONS = {
   share: '<path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5v10h14V11h-1"/>',
   bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
   select: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.5 9.5"/>',
+  anchor: '<circle cx="12" cy="5" r="2"/><path d="M12 7v14M8 10h8M4.5 13.5A7.5 7.5 0 0 0 12 21a7.5 7.5 0 0 0 7.5-7.5"/><path d="m3 15 1.5-1.5L6 15M18 15l1.5-1.5L21 15"/>',
 };
 const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -565,7 +568,7 @@ function homeView() {
     ${store.saveError ? '<div class="warn">Your changes could not be saved on this phone. Free some storage, then try again.</div>' : ''}
     <nav class="group">${row('inbox', c.inbox)}</nav>
     <nav class="group">${row('today', c.today, c.due)}${row('upcoming')}${row('anytime')}${row('someday')}</nav>
-    <nav class="group">${row('checklists', d.templates.length)}</nav>
+    <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}</nav>
     <nav class="group">${row('logbook')}${row('trash')}</nav>
     ${lists ? `<section class="lists">${lists}</section>` : ''}
     <button type="button" class="new-list" data-act="newList">${icon('plus')}<span>New List</span></button>`;
@@ -728,6 +731,166 @@ function pickTemplate(onPick) {
   });
 }
 
+// ---------- port log ----------
+
+const yesNoLabel = (v, what) => (v === true ? `${what}: yes` : v === false ? `${what}: no` : '');
+
+function logRow(e) {
+  const today = store.today();
+  const line2 = [e.terminal, OPERATIONS[e.operation], e.cargo].filter(Boolean).map(esc).join(' · ');
+  const chips = [
+    SIDES[e.side],
+    e.manifolds.length ? e.manifolds.join(' ') : '',
+    e.rate ? `${e.rate} ${e.rateUnit}` : '',
+    e.cargoTemp && e.cargoTemp !== 'ambient' ? CARGO_TEMPS[e.cargoTemp] : '',
+    e.booster ? 'Booster pumps' : '',
+    e.heater ? 'Cargo heater' : '',
+    e.densityObserved ? `ρ ${e.densityObserved}` : '',
+  ].filter(Boolean);
+  return `<button type="button" class="logrow" data-act="logOpen" data-id="${e.id}">
+    <div class="log-top"><span class="log-port">${esc(e.port) || '<span class="muted">No port</span>'}</span><span class="log-date">${e.date ? esc(D.shortDate(e.date, today)) : ''}</span></div>
+    ${line2 ? `<div class="log-sub">${line2}</div>` : ''}
+    ${chips.length ? `<div class="tmeta">${chips.map((c) => `<span class="m-tag">${esc(c)}</span>`).join('')}</div>` : ''}
+  </button>`;
+}
+
+function portLogView() {
+  const log = sortedLog(data().portLog);
+  return topbar('', log.length ? `<button type="button" class="text-btn" data-act="logExport">Export</button>` : '') + viewTitle('portlog')
+    + (log.length ? `<div class="card">${log.map(logRow).join('')}</div>`
+      : empty('anchor', 'No port calls logged yet', 'Tap + to log a port: manifold connection, side alongside, manifolds, rates, pumps, water density and notes.'))
+    + (log.length ? '<p class="hint">Export saves the whole log as a spreadsheet file (CSV) that opens in Numbers or Excel.</p>' : '');
+}
+
+function logFormHTML(e) {
+  const seg = (field, options) => `<div class="segmented small">${Object.entries(options).map(([v, l]) => `<button type="button" class="${e[field] === v ? 'on' : ''}" data-seg="${field}" data-v="${v}">${esc(l)}</button>`).join('')}</div>`;
+  const yn = (field) => `<div class="segmented small yn">${[['true', 'Yes'], ['false', 'No']].map(([v, l]) => `<button type="button" class="${String(e[field]) === v ? 'on' : ''}" data-yn="${field}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  const text = (field, label, ph = '', extra = '') => `<label class="lf"><span class="lf-label">${label}</span><input type="text" data-lf="${field}" value="${esc(e[field])}" placeholder="${esc(ph)}" autocomplete="off" ${extra}></label>`;
+  const ports = [...new Set(data().portLog.map((x) => x.port).filter(Boolean))].sort();
+  const choices = [...new Set([...MANIFOLD_CHOICES, ...e.manifolds])];
+  return `<div class="sheet-bar"><button type="button" class="icon-btn" data-l="menu" aria-label="More">${icon('more')}</button><span class="sheet-title">Port Log</span><button type="button" class="text-btn strong" data-l="close">Done</button></div>
+    <h2 class="section">Port</h2>
+    <div class="card lcard">
+      ${text('port', 'Port', 'e.g. Immingham', 'list="log-ports" autocapitalize="words"')}
+      <datalist id="log-ports">${ports.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+      <div class="log-copy"></div>
+      ${text('terminal', 'Terminal / berth', 'e.g. IGT, berth 1', 'autocapitalize="words"')}
+      <label class="lf"><span class="lf-label">Date</span><input type="date" data-lf="date" value="${esc(e.date || '')}"></label>
+      <div class="lf"><span class="lf-label">Operation</span>${seg('operation', { load: 'Loading', discharge: 'Discharging' })}</div>
+      ${text('cargo', 'Cargo', 'e.g. Propane')}
+    </div>
+    <h2 class="section">Manifold</h2>
+    <div class="card lcard">
+      ${text('manifoldConnection', 'Connection', 'e.g. 12" ANSI 300, reducer 16"→12"')}
+      <div class="lf"><span class="lf-label">Side alongside</span>${seg('side', { port: 'Port', stbd: 'Starboard' })}</div>
+      <div class="lf column"><span class="lf-label">Manifolds in use</span>
+        <div class="mf-chips">${choices.map((m) => `<button type="button" class="chip ${e.manifolds.includes(m) ? 'on' : ''}" data-mf="${esc(m)}">${esc(m)}</button>`).join('')}
+          <span class="mf-add"><input type="text" placeholder="Other" data-nocaps="1" autocapitalize="characters" autocomplete="off" class="mf-in"><button type="button" class="text-btn strong" data-l="mfadd">Add</button></span></div>
+      </div>
+    </div>
+    <h2 class="section">Rate &amp; pumps</h2>
+    <div class="card lcard">
+      <div class="lf"><span class="lf-label">Average rate</span><input type="text" inputmode="decimal" data-lf="rate" value="${esc(e.rate)}" placeholder="e.g. 850" data-nocaps="1" class="short">${seg('rateUnit', { 'm³/h': 'm³/h', 't/h': 't/h' })}</div>
+      ${text('pumps', 'Pumps used', 'e.g. No.1 & 2 cargo pumps')}
+      <div class="lf"><span class="lf-label">Booster pumps required</span>${yn('booster')}</div>
+      <div class="lf"><span class="lf-label">Cargo heater required</span>${yn('heater')}</div>
+      <div class="lf"><span class="lf-label">Cargo</span>${seg('cargoTemp', { cryogenic: 'Cryogenic', heated: 'Heated', ambient: 'Neither' })}</div>
+    </div>
+    <h2 class="section">Water density</h2>
+    <div class="card lcard">
+      <div class="lf"><span class="lf-label">Pre-arrival</span><input type="text" inputmode="decimal" data-lf="densityExpected" value="${esc(e.densityExpected)}" placeholder="e.g. 1.020" data-nocaps="1"></div>
+      <div class="lf"><span class="lf-label">Observed</span><input type="text" inputmode="decimal" data-lf="densityObserved" value="${esc(e.densityObserved)}" placeholder="e.g. 1.015" data-nocaps="1"></div>
+      <div class="density-diff"></div>
+    </div>
+    <h2 class="section">Notes</h2>
+    <textarea class="in-field log-notes" data-lf="notes" rows="5" placeholder="Anything to remember for next time">${esc(e.notes)}</textarea>`;
+}
+
+function openLog(id) {
+  const e0 = id ? store.logEntry(id) : store.addLog();
+  if (!e0) return;
+  const lid = e0.id;
+  const isNew = !id;
+  const e = () => store.logEntry(lid);
+  openSheet({
+    cls: 'editor',
+    html: logFormHTML(e0),
+    onClose: () => {
+      if (!e()) return;
+      if (isEmptyEntry(e())) { store.deleteLog(lid); return; }
+      // "immingham" -> "Immingham" (names typed with some capitals are left as they are).
+      const port = e().port.trim();
+      if (port && port === port.toLowerCase()) store.updateLog(lid, { port: store.caps(port.replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())) });
+    },
+    mount: (el, sh) => {
+      const notes = el.querySelector('.log-notes');
+      autosize(notes);
+      const copyBox = el.querySelector('.log-copy');
+      const diffBox = el.querySelector('.density-diff');
+      const showCopy = () => {
+        const last = store.lastVisit(e().port, lid);
+        copyBox.innerHTML = last ? `<button type="button" class="copy-last" data-l="copy">${icon('copy')}<span>Copy from last visit (${esc(D.shortDate(last.date || store.today(), store.today()))})</span></button>` : '';
+      };
+      const showDiff = () => {
+        const a = parseFloat(e().densityExpected);
+        const b = parseFloat(e().densityObserved);
+        diffBox.textContent = !isNaN(a) && !isNaN(b) ? `Observed is ${b === a ? 'the same as' : `${Math.abs(b - a).toFixed(3)} ${b > a ? 'higher' : 'lower'} than`} pre-arrival` : '';
+      };
+      if (isNew || !e().manifoldConnection) showCopy();
+      showDiff();
+      el.addEventListener('input', (ev) => {
+        const f = ev.target.dataset.lf;
+        if (!f) return;
+        if (ev.target.tagName === 'TEXTAREA') autosize(ev.target);
+        store.updateLog(lid, { [f]: ev.target.value });
+        if (f === 'port') showCopy();
+        if (f.startsWith('density')) showDiff();
+      });
+      const add = () => {
+        const inp = el.querySelector('.mf-in');
+        const v = inp.value.trim().toUpperCase();
+        if (!v) return;
+        if (!e().manifolds.includes(v)) store.updateLog(lid, { manifolds: [...e().manifolds, v] });
+        sh.refresh(logFormHTML(e()));
+      };
+      el.querySelector('.mf-in').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
+      el.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-seg],[data-yn],[data-mf],[data-l]');
+        if (!b) return;
+        if (b.dataset.seg) {
+          // Tapping the chosen option again clears it.
+          const f = b.dataset.seg;
+          const v = e()[f] === b.dataset.v && f !== 'rateUnit' ? '' : b.dataset.v;
+          store.updateLog(lid, { [f]: v });
+          b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === v));
+        } else if (b.dataset.yn) {
+          const f = b.dataset.yn;
+          const v = b.dataset.v === 'true';
+          const nv = e()[f] === v ? null : v;
+          store.updateLog(lid, { [f]: nv });
+          b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === String(nv)));
+        } else if (b.dataset.mf) {
+          const m = b.dataset.mf;
+          const list = e().manifolds.includes(m) ? e().manifolds.filter((x) => x !== m) : [...e().manifolds, m];
+          store.updateLog(lid, { manifolds: list });
+          b.classList.toggle('on', list.includes(m));
+        } else if (b.dataset.l === 'mfadd') add();
+        else if (b.dataset.l === 'copy') {
+          const last = store.copyLastVisit(lid);
+          if (last) { sh.refresh(logFormHTML(e())); toast('Copied from your last visit. Check what changed.'); }
+        } else if (b.dataset.l === 'close') sh.close();
+        else if (b.dataset.l === 'menu') {
+          actionSheet(e().port || 'Port Log entry', [
+            { label: 'Duplicate', icon: 'copy', fn: () => { const { id: _, createdAt, updatedAt, ...rest } = e(); const n = store.addLog({ ...JSON.parse(JSON.stringify(rest)), date: store.today() }); sh.close(); openLog(n.id); } },
+            { label: 'Export this entry', icon: 'share', fn: () => shareFile(logCSV([e()]), `port-log-${(e().port || 'entry').replace(/[^\w-]+/g, '-')}-${e().date || ''}.csv`, 'text/csv') },
+            { label: 'Delete Entry', icon: 'trash', danger: true, fn: () => confirmSheet('Delete this port log entry?', 'Delete', () => { sh.close(); store.deleteLog(lid); toast('Entry deleted'); }) },
+          ]);
+        }
+      });
+    },
+  });
+}
+
 function projectView(id) {
   const p = store.project(id);
   if (!p || p.trashed) return topbar() + empty('layers', 'This project no longer exists');
@@ -830,6 +993,7 @@ function render() {
       case 'area': html = areaView(r.id); break;
       case 'settings': html = settingsView(); break;
       case 'checklists': html = checklistsView(); break;
+      case 'portlog': html = portLogView(); break;
       default: html = homeView();
     }
   } catch (e) {
@@ -1144,6 +1308,7 @@ function openSearch() {
         let h = vs.map((v) => `<button type="button" class="srow" data-r-go="${v}">${icon(VIEWS[v].icon, 'c-' + v)}<span>${VIEWS[v].title}</span></button>`).join('');
         h += r.areas.map((a) => `<button type="button" class="srow" data-r-go="area/${a.id}">${icon('area', 'c-area')}<span>${esc(a.title)}</span></button>`).join('');
         h += r.projects.map((p) => `<button type="button" class="srow" data-r-go="project/${p.id}">${ring(p)}<span>${esc(p.title) || 'New Project'}</span></button>`).join('');
+        h += r.log.map((x) => `<button type="button" class="srow" data-r-log="${x.id}">${icon('anchor', 'c-portlog')}<span>${esc(x.port) || 'Port Log entry'}${x.date ? ` · ${esc(D.shortDate(x.date, store.today()))}` : ''}</span></button>`).join('');
         h += r.tasks.map((t) => `<div class="sr-task" data-r-task="${t.id}">${taskRow(t).replace(/data-task="[^"]*"/, '').replace(/data-check="[^"]*"/, 'tabindex="-1"')}</div>`).join('');
         out.innerHTML = h || '<p class="hint pad">No results.</p>';
       });
@@ -1151,6 +1316,8 @@ function openSearch() {
         if (e.target.closest('[data-x]')) return sh.close();
         const g = e.target.closest('[data-r-go]');
         if (g) { sh.close(); go(g.dataset.rGo); return; }
+        const lg = e.target.closest('[data-r-log]');
+        if (lg) { sh.close(); openLog(lg.dataset.rLog); return; }
         const t = e.target.closest('[data-r-task]');
         if (t) { sh.close(); openEditor(t.dataset.rTask); }
       });
@@ -1364,6 +1531,12 @@ const actions = {
   export: () => exportBackup(),
   calendarAll: () => sendToCalendar(data().tasks),
   tplOpen: (b) => templateMenu(b.dataset.id),
+  logOpen: (b) => openLog(b.dataset.id),
+  logExport: () => {
+    const log = sortedLog(data().portLog);
+    if (!log.length) return toast('The Port Log is empty');
+    shareFile(logCSV(log), `port-log-${store.today()}.csv`, 'text/csv');
+  },
   capsAdd: () => {
     const w = main.querySelector('.caps-in').value.trim();
     const m = main.querySelector('.caps-mean').value.trim();
@@ -1475,7 +1648,11 @@ main.addEventListener('change', (e) => {
   }
 });
 
-fab.addEventListener('click', () => (S.route.view === 'checklists' ? editTemplate() : newTask(defaultsForRoute())));
+fab.addEventListener('click', () => {
+  if (S.route.view === 'checklists') editTemplate();
+  else if (S.route.view === 'portlog') openLog(null);
+  else newTask(defaultsForRoute());
+});
 
 setupGestures(main, {
   enabled: () => !S.sel && !stack.length,
