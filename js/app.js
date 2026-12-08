@@ -5,6 +5,8 @@ import { buildICS } from './ics.js';
 import { setupGestures } from './gestures.js';
 import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
+import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from './importer.js';
+import { readXlsx, isXlsx } from './xlsx.js';
 import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry } from './portlog.js';
 
 // ---------- setup ----------
@@ -953,6 +955,11 @@ function settingsView() {
     <p class="hint">These words are written exactly like this, whatever case you type them in: in to-dos, notes, checklists, tags, and project and area names. Adding a word also fixes what you've already written. Quick Find matches a short form and its meaning, so searching “garbage” finds GRB.</p>
     <h2 class="section">Tags</h2>
     <div class="card">${tags.length ? tags.map((t) => `<button type="button" class="srow" data-act="tagMenu" data-tag="${esc(t)}">${icon('tag', 'c-muted')}<span>${esc(t)}</span>${icon('chevron', 'chev')}</button>`).join('') : '<div class="srow muted">No tags yet.</div>'}</div>
+    <h2 class="section">ShipPalm</h2>
+    <div class="card">
+      <label class="srow">${icon('upload', 'c-muted')}<span>Import jobs (Excel or CSV)</span>${icon('chevron', 'chev')}<input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" data-act="importJobs" hidden></label>
+    </div>
+    <p class="hint">Export the Work Order List from ShipPalm and import it here. Each job keeps its title, description, interval, last done date and due date. Importing a newer list updates the jobs already here instead of adding them again. A repeating job's next due date is counted from the day you close it.</p>
     <h2 class="section">Backup</h2>
     <div class="card">
       <button type="button" class="srow" data-act="export">${icon('download', 'c-muted')}<span>Export a backup file</span></button>
@@ -1496,6 +1503,99 @@ function bulkTrash() {
   toast(`${ids.length} moved to Trash`, () => store.batch(() => ids.forEach((id) => store.restoreTask(id))));
 }
 
+// ---- ShipPalm import ----
+
+async function importJobsFile(file) {
+  let rows;
+  let excel = false;
+  try {
+    const buf = await file.arrayBuffer();
+    if (isXlsx(buf)) { rows = await readXlsx(buf); excel = true; }
+    else if (/\.xls$/i.test(file.name)) throw new Error('old excel');
+    else rows = parseCSV(new TextDecoder().decode(buf));
+  } catch (err) {
+    return toast(/old excel/.test(err.message) ? 'Save it from Excel as .xlsx or CSV first' : 'Could not read that file');
+  }
+  if (rows.length < 2) return toast('That file has no jobs in it');
+  const h = findHeader(rows);
+  const header = rows[h];
+  const body = rows.slice(h + 1);
+  const map = guessColumns(header);
+  const PROJECT = 'ShipPalm Jobs';
+  const existing = data().projects.find((p) => !p.trashed && p.status === 'open' && p.title === PROJECT);
+  let dest = existing ? { projectId: existing.id } : { newProject: true };
+  let dayFirst = true;
+  let within = 0; // days; 0 = all
+  const WITHIN = [[0, 'All'], [31, '1 month'], [92, '3 months'], [366, '1 year']];
+  const today = D.todayStr();
+  const jobsNow = () => {
+    let jobs = buildJobs(body, map, { dayFirst });
+    if (within) jobs = jobs.filter((j) => !j.deadline || D.diffDays(today, j.deadline) <= within);
+    return jobs;
+  };
+  const destLabel = () => {
+    if (dest.newProject) return `${PROJECT} (new project)`;
+    if (dest.projectId) return store.project(dest.projectId)?.title || 'Project';
+    if (dest.areaId) return store.area(dest.areaId)?.title || 'Area';
+    return 'Inbox';
+  };
+  const colSelect = (f) => `<label class="imp-col"><span>${esc(f.label)}</span><select data-field="${f.key}">
+      <option value="-1">— none —</option>${header.map((c, i) => `<option value="${i}" ${map[f.key] === i ? 'selected' : ''}>${esc(c || `Column ${i + 1}`)}</option>`).join('')}</select></label>`;
+  const html = () => {
+    const jobs = jobsNow();
+    const finished = map.status >= 0 ? body.filter((r) => isClosed(r[map.status])).length : 0;
+    const r = store.importJobs(jobs, {}, { dryRun: true });
+    const bad = jobs.filter((j) => j.badDate).length;
+    const noRepeat = jobs.filter((j) => !j.repeat).length;
+    const seg = (on, attr, v, l) => `<button type="button" class="${on ? 'on' : ''}" ${attr}="${v}">${l}</button>`;
+    return `<div class="sheet-bar"><span class="sheet-title left">Import Jobs</span><button type="button" class="text-btn" data-x="1">Cancel</button></div>
+      <p class="hint">${esc(file.name)} · ${plural(jobs.length, 'job')}${finished > 0 ? ` · ${finished} finished left out` : ''}</p>
+      <h2 class="section">Columns</h2>
+      <div class="card imp-cols">${FIELDS.filter((f) => !f.hidden).map(colSelect).join('')}</div>
+      ${excel ? '' : `<h2 class="section">Dates like 03/04</h2>
+      <div class="segmented small">${seg(dayFirst, 'data-df', 1, '3 April')}${seg(!dayFirst, 'data-df', 0, '4 March')}</div>`}
+      <h2 class="section">Jobs due within</h2>
+      <div class="segmented small">${WITHIN.map(([v, l]) => seg(within === v, 'data-within', v, l)).join('')}</div>
+      <h2 class="section">Add to</h2>
+      <div class="card"><button type="button" class="srow" data-dest="1">${icon('list', 'c-muted')}<span>${esc(destLabel())}</span>${icon('chevron', 'chev')}</button></div>
+      <h2 class="section">Preview</h2>
+      <div class="card imp-prev">${jobs.slice(0, 5).map((j) => `<div class="srow"><span><b>${esc(j.title)}</b><br><span class="muted">${j.deadline ? `Due ${esc(D.shortDate(j.deadline, today))}` : 'No due date'}${j.repeat ? ` · ${esc(D.repeatLabel(j.repeat))}` : ''}</span>${j.notes ? `<br><span class="muted imp-notes">${esc(j.notes).replace(/\n/g, '<br>')}</span>` : ''}</span></div>`).join('') || '<div class="srow muted">No jobs found. Check the columns above.</div>'}</div>
+      <p class="hint">${[r.added && `${r.added} new`, r.updated && `${r.updated} updated`, r.unchanged && `${r.unchanged} already up to date`, r.done && `${r.done} already closed here`].filter(Boolean).join(' · ') || 'Nothing to import'}${noRepeat ? `<br>${noRepeat} by running hours: these won't repeat by date.` : ''}${bad ? `<br>${bad} with a due date that couldn't be read.` : ''}</p>
+      <button type="button" class="imp-go" data-imp="1" ${r.added + r.updated ? '' : 'disabled'}>Import ${plural(r.added + r.updated, 'job')}</button>`;
+  };
+  openSheet({
+    html: html(),
+    mount: (el, sh) => {
+      el.addEventListener('change', (e) => {
+        const sel = e.target.closest('[data-field]');
+        if (!sel) return;
+        map[sel.dataset.field] = +sel.value;
+        sh.refresh(html());
+      });
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('[data-x]')) return sh.close();
+        const df = e.target.closest('[data-df]');
+        if (df) { dayFirst = df.dataset.df === '1'; return sh.refresh(html()); }
+        const w = e.target.closest('[data-within]');
+        if (w) { within = +w.dataset.within; return sh.refresh(html()); }
+        if (e.target.closest('[data-dest]')) {
+          return pickList({ projectId: dest.projectId, areaId: dest.areaId }, (d) => { dest = d; sh.refresh(html()); }, { title: 'Add Jobs To' });
+        }
+        if (e.target.closest('[data-imp]')) {
+          let target = dest;
+          if (dest.newProject) target = { projectId: store.addProject({ title: PROJECT }).id };
+          const r = store.importJobs(jobsNow(), target);
+          sh.close();
+          toast([r.added && `${r.added} jobs added`, r.updated && `${r.updated} updated`].filter(Boolean).join(', ') || 'Nothing new to import');
+          if (target.projectId) go(`project/${target.projectId}`);
+          else if (target.areaId) go(`area/${target.areaId}`);
+          else go('inbox');
+        }
+      });
+    },
+  });
+}
+
 async function importBackup(file) {
   try {
     const obj = JSON.parse(await file.text());
@@ -1642,6 +1742,10 @@ document.addEventListener('keydown', (e) => {
 }, true);
 
 main.addEventListener('change', (e) => {
+  if (e.target.dataset.act === 'importJobs' && e.target.files[0]) {
+    importJobsFile(e.target.files[0]);
+    e.target.value = '';
+  }
   if (e.target.dataset.act === 'import' && e.target.files[0]) {
     importBackup(e.target.files[0]);
     e.target.value = '';

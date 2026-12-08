@@ -468,3 +468,13 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .density-diff { color: var(--text2); font-size: 13px; padding-bottom: 10px; }
 .density-diff:empty { display: none; }
 .log-notes { min-height: 110px; }
+
+/* ShipPalm import */
+.imp-col { display: flex; align-items: center; gap: 12px; padding: 10px 14px; min-height: 48px; }
+.imp-cols .imp-col + .imp-col { border-top: 1px solid var(--line); }
+.imp-col span { flex: none; width: 96px; color: var(--text2); font-size: 15px; }
+.imp-col select { flex: 1; min-width: 0; border: 0; background: var(--bg2); border-radius: 8px; padding: 8px; font-size: 16px; }
+.imp-prev .srow { cursor: default; align-items: flex-start; font-size: 15px; line-height: 1.35; }
+.imp-notes { font-size: 13px; }
+.imp-go { display: block; width: 100%; margin: 16px 0 calc(8px + env(safe-area-inset-bottom)); padding: 14px; border-radius: 12px; background: var(--accent); color: var(--accent-text); font-weight: 600; text-align: center; font-size: 17px; }
+.imp-go:disabled { opacity: 0.4; }

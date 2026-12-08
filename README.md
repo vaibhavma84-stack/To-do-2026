@@ -88,6 +88,22 @@ For a port you've logged before, **Copy from last visit** fills in the set-up, a
 time's observed density becomes this visit's pre-arrival figure. **Export** saves the log
 as a spreadsheet file (CSV). Quick Find searches it too.
 
+### ShipPalm jobs
+
+Export the **Work Order List** from ShipPalm (Excel .xlsx or CSV), then in Settings choose
+**Import jobs (Excel or CSV)**. Each job keeps only its title, description, interval, last
+done date and due date (shown as the to-do's deadline). Finished work orders are left out.
+Before importing you can check the columns, limit it to jobs due within a month, 3 months or
+a year, and pick where they go (a "ShipPalm Jobs" project by default).
+
+A job with an interval repeats, counted from the day you close it: a monthly job due
+12 Dec that you close on 10 Dec is next due 10 Jan. Intervals like 1M, 3M, 12M, 60M, 1W, 1Y,
+Monthly or Quarterly are understood. Jobs by running hours (2,000 H) are imported but don't
+repeat by date.
+
+Importing a newer list updates the jobs already here instead of adding them twice. A job you
+have already closed here isn't brought back by an older list.
+
 ### Always-capitalised words
 
 BWRB (Ballast Water Record Book), GRB (Garbage Record Book) and DLB (Deck Log Book) are
@@ -134,6 +150,8 @@ npm test                      # unit tests (Node 20+)
 | `js/ics.js` | Calendar files for reminders and deadlines |
 | `js/text.js` | Always-capitalised words and splitting one line into several jobs |
 | `js/portlog.js` | Port log labels, search and CSV export |
+| `js/importer.js` | Reading ShipPalm job lists: columns, dates, intervals |
+| `js/xlsx.js` | Reading Excel .xlsx files on the phone |
 | `js/templates.js` | Built-in checklists and matching a title to one |
 | `sw.js` | Offline copy of the app. Bump `VERSION` when files change |
 | `tools/make_icons.py` | Draws the app icons |

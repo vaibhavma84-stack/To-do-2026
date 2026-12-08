@@ -23,7 +23,7 @@ export const emptyData = () => ({
 const taskDefaults = () => ({
   title: '', notes: '', checklist: [], tags: [], when: null, evening: false, deadline: null,
   projectId: null, areaId: null, headingId: null, repeat: null, reminder: null, status: 'open',
-  completedAt: null, trashed: false, trashedBy: null,
+  completedAt: null, trashed: false, trashedBy: null, extId: null,
 });
 
 const projectDefaults = () => ({
@@ -169,7 +169,7 @@ export class Store {
     const p = t.projectId && this.project(t.projectId);
     if (!p || !p.headings.some((h) => h.id === t.headingId)) t.headingId = null;
     if (t.when !== null && t.when !== 'someday' && !isDate(t.when)) t.when = null;
-    if (t.repeat && !isDate(t.when)) t.when = this.today();
+    if (t.repeat && !isDate(t.when) && !t.deadline) t.when = this.today();
     if (!isDate(t.when)) { t.evening = false; t.reminder = null; }
     if (t.reminder && !/^\d{2}:\d{2}$/.test(t.reminder)) t.reminder = null;
     t.tags = [...new Set((t.tags || []).filter(Boolean))];
@@ -196,6 +196,9 @@ export class Store {
   }
 
   // Completing a repeating to-do schedules its next one. Returns that new to-do, if any.
+  // A to-do with only a deadline (such as an imported job) repeats its deadline.
+  // "After completion" counts from today: due 12 Dec, closed 10 Dec, monthly -> due 10 Jan.
+  // Otherwise it keeps to the schedule: due 12 Dec, monthly -> due 12 Jan.
   setStatus(id, status) {
     const t = this.task(id);
     if (!t) return null;
@@ -205,22 +208,55 @@ export class Store {
     let next = null;
     if (status !== 'open' && was === 'open' && t.repeat && !t.repeatSpawned) {
       const today = this.today();
-      const base = t.repeat.after || !isDate(t.when) ? today : t.when;
-      let when = nextRepeat(base, t.repeat);
-      while (when <= today) when = nextRepeat(when, t.repeat);
+      const onDeadline = !isDate(t.when) && isDate(t.deadline);
+      let date;
+      if (t.repeat.after) date = nextRepeat(today, t.repeat);
+      else {
+        date = nextRepeat(onDeadline ? t.deadline : isDate(t.when) ? t.when : today, t.repeat);
+        while (date <= today) date = nextRepeat(date, t.repeat);
+      }
       const gap = t.deadline && isDate(t.when) ? diffDays(t.when, t.deadline) : null;
       next = {
         ...taskDefaults(), id: uid(), createdAt: Date.now(), order: nextOrder(this.data.tasks),
         title: t.title, notes: t.notes, tags: [...t.tags], projectId: t.projectId, areaId: t.areaId,
-        headingId: t.headingId, repeat: { ...t.repeat }, reminder: t.reminder, when,
-        deadline: gap === null ? null : addDays(when, gap),
+        headingId: t.headingId, repeat: { ...t.repeat }, reminder: onDeadline ? null : t.reminder,
+        when: onDeadline ? null : date,
+        deadline: onDeadline ? date : gap === null ? null : addDays(date, gap),
         checklist: t.checklist.map((c) => ({ ...c, id: uid(), done: false })),
+        extId: t.extId || null,
       };
       this.data.tasks.push(next);
       t.repeatSpawned = next.id;
     }
     this.save();
     return next;
+  }
+
+  // Jobs from importer.js. A job already here (same extId) is updated, not added again.
+  // A job whose due date you've already closed here is left alone, so importing an older
+  // export doesn't bring it back. Returns counts.
+  // With dryRun, only counts what would happen.
+  importJobs(jobs, dest = {}, { dryRun = false } = {}) {
+    const res = { added: 0, updated: 0, unchanged: 0, done: 0 };
+    const run = (fn) => (dryRun ? fn() : this.batch(fn));
+    run(() => {
+      for (const j of jobs) {
+        const same = this.data.tasks.filter((t) => j.extId && t.extId === j.extId && !t.trashed);
+        if (same.some((t) => t.status !== 'open' && t.deadline === j.deadline)) { res.done++; continue; }
+        const open = same.find((t) => t.status === 'open');
+        if (open) {
+          const patch = { title: this.caps(j.title), notes: this.caps(j.notes), deadline: j.deadline, repeat: j.repeat };
+          if (Object.keys(patch).every((k) => JSON.stringify(open[k]) === JSON.stringify(patch[k]))) { res.unchanged++; continue; }
+          if (!dryRun) this.updateTask(open.id, patch);
+          res.updated++;
+        } else {
+          if (!dryRun) this.addTask({ title: j.title, notes: j.notes, deadline: j.deadline, repeat: j.repeat, extId: j.extId,
+            projectId: dest.projectId || null, areaId: dest.projectId ? null : dest.areaId || null, headingId: dest.headingId || null });
+          res.added++;
+        }
+      }
+    });
+    return res;
   }
 
   duplicateTask(id) {
