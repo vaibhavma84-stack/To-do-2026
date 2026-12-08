@@ -112,15 +112,15 @@ test('Cargo Readiness checklists go on the day before arrival and on arrival day
   const s = make();
   const before = s.data.templates.find((t) => t.title === 'Cargo Readiness – Before Arrival');
   const on = s.data.templates.find((t) => t.title === 'Cargo Readiness – On Arrival');
-  assert.equal(before.items.length, 20);
-  assert.equal(on.items.length, 22);
+  assert.equal(before.items.length, 25);
+  assert.equal(on.items.length, 25);
   const e = s.addLog({ port: 'Immingham', arrival: '2026-12-10', departure: '2026-12-12' });
   s.syncPortCall(e.id);
   const todo = (tpl) => s.task(s.logEntry(e.id).todoIds[`tpl:${tpl.id}`]);
   assert.equal(todo(before).title, 'Cargo Readiness – Before Arrival (Immingham)');
   assert.equal(todo(before).when, '2026-12-09');
   assert.equal(todo(on).when, '2026-12-10');
-  assert.equal(todo(on).checklist.length, 22);
+  assert.equal(todo(on).checklist.length, 25);
   // Arrival moves: so do they.
   s.updateLog(e.id, { arrival: '2026-12-11' });
   s.syncPortCall(e.id);
@@ -141,4 +141,23 @@ test('phones that already had checklists get the new built-in ones once', () => 
   assert.equal(again.data.templates.filter((t) => t.title.startsWith('Cargo Readiness')).length, 2);
   s.deleteTemplate(s.data.templates.find((t) => t.title.startsWith('Cargo Readiness')).id);
   assert.equal(new Store(storage, () => new Date(2026, 11, 8)).data.templates.filter((t) => t.title.startsWith('Cargo Readiness')).length, 1);
+});
+
+test('new items reach built-in checklists already on the phone, once', () => {
+  const storage = memory();
+  const old = { tasks: [], templates: [
+    { id: 'a', title: 'Cargo Readiness – Before Arrival', items: ['BWRB', 'My own item'] },
+    { id: 'b', title: 'Cargo Readiness – On Arrival', items: ['SSSCL', 'Green light for discharging'] },
+  ], settings: { templatesSeeded: true, capsApplied: true, seededKeys: ['cargo-before', 'cargo-on'] } };
+  storage.setItem('todo2026.v1', JSON.stringify(old));
+  const s = new Store(storage, () => new Date(2026, 11, 8));
+  const before = s.template('a');
+  assert.deepEqual(before.items.slice(0, 2), ['BWRB', 'My own item']);
+  assert.ok(before.items.includes('TSR'));
+  assert.equal(before.items.length, 7);
+  assert.equal(s.template('b').items.filter((x) => x === 'Green light for discharging').length, 1);
+  assert.equal(s.template('b').items.length, 4);
+  // Deleting one afterwards: it doesn't come back.
+  s.saveTemplate({ ...before, items: before.items.filter((x) => x !== 'TSR') });
+  assert.ok(!new Store(storage, () => new Date(2026, 11, 8)).template('a').items.includes('TSR'));
 });

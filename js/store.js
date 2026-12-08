@@ -2,7 +2,7 @@
 // Nothing is sent anywhere.
 import { todayStr, nextRepeat, isDate, addDays, diffDays } from './dates.js';
 import { fixCaps, cleanWord, DEFAULT_CAPS, DEFAULT_MEANINGS } from './text.js';
-import { BUILT_IN_TEMPLATES, matchTemplate } from './templates.js';
+import { BUILT_IN_TEMPLATES, BUILT_IN_REV, BUILT_IN_ADDED, matchTemplate } from './templates.js';
 
 export const STORAGE_KEY = 'todo2026.v1';
 
@@ -74,14 +74,30 @@ export class Store {
     this.clock = clock;
     this.listeners = new Set();
     this.data = this.load();
-    const seed = (list) => this.data.templates.push(...list.map((t) => ({ id: uid(), title: t.title, items: [...t.items], ...(t.portCall ? { portCall: { ...t.portCall } } : {}) })));
+    const seed = (list) => this.data.templates.push(...list.map((t) => ({ id: uid(), ...(t.key ? { key: t.key } : {}), title: t.title, items: [...t.items], ...(t.portCall ? { portCall: { ...t.portCall } } : {}) })));
     const keyed = BUILT_IN_TEMPLATES.filter((t) => t.key).map((t) => t.key);
     if (!this.data.settings.templatesSeeded) {
       // First run with checklists: add the built-in ones (once, so deleted ones stay deleted).
       seed(BUILT_IN_TEMPLATES);
       this.data.settings.templatesSeeded = true;
       this.data.settings.seededKeys = keyed;
+      this.data.settings.builtInRev = BUILT_IN_REV;
     } else {
+      if ((this.data.settings.builtInRev || 1) < BUILT_IN_REV) {
+        // Items added to built-in checklists since this phone got them.
+        const from = this.data.settings.builtInRev || 1;
+        for (const b of BUILT_IN_TEMPLATES.filter((x) => x.key)) {
+          const t = this.data.templates.find((x) => x.key === b.key) || this.data.templates.find((x) => x.title === b.title);
+          if (!t) continue;
+          t.key = b.key;
+          const have = new Set(t.items.map((x) => x.toLowerCase()));
+          for (let rev = from + 1; rev <= BUILT_IN_REV; rev++) {
+            for (const item of BUILT_IN_ADDED[rev]?.[b.key] || []) if (!have.has(item.toLowerCase())) { t.items.push(item); have.add(item.toLowerCase()); }
+          }
+        }
+        this.data.settings.builtInRev = BUILT_IN_REV;
+        this.save();
+      }
       const have = this.data.settings.seededKeys || [];
       const fresh = BUILT_IN_TEMPLATES.filter((t) => t.key && !have.includes(t.key));
       if (fresh.length) {

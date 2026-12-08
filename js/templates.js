@@ -39,6 +39,11 @@ const CARGO_BEFORE = [
   'Last port documents ready',
   'Port log updated',
   'Pre-arrivals entry in DLB',
+  'Arrival condition on display on bridge',
+  'RAs printed and filed',
+  'TSR',
+  'Calculations sheet ready',
+  'Cargo cooled as per requirement',
 ];
 
 const CARGO_ON = [
@@ -64,7 +69,21 @@ const CARGO_ON = [
   'Before cargo ops (load port only): MARVS to harbour setting, displayed on valve and in CCR, entered in deck log',
   'MARVS settings entry in DLB',
   'SSSCL',
+  'Cargo heater running',
+  'Drafts checked and verified',
+  'Green light for discharging',
 ];
+
+// Items added to keyed built-ins after they were first released, by revision. Phones that
+// already have those checklists get these items added once; an item you deleted earlier
+// stays deleted.
+export const BUILT_IN_ADDED = {
+  2: {
+    'cargo-before': ['Arrival condition on display on bridge', 'RAs printed and filed', 'TSR', 'Calculations sheet ready', 'Cargo cooled as per requirement'],
+    'cargo-on': ['Cargo heater running', 'Drafts checked and verified', 'Green light for discharging'],
+  },
+};
+export const BUILT_IN_REV = Math.max(1, ...Object.keys(BUILT_IN_ADDED).map(Number));
 
 // Built-ins with a key were added after the first ones, so phones that already have
 // checklists get them once too.
