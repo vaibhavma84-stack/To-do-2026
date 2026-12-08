@@ -500,3 +500,10 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .ph-view img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .ph-bar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: linear-gradient(rgba(0, 0, 0, 0.6), transparent); color: #fff; }
 .ph-bar .text-btn, .ph-bar .icon-btn { color: #fff; }
+
+/* morning briefing */
+:root { --c-briefing: #e0803a; }
+.c-briefing { color: var(--c-briefing); }
+.section.red { color: var(--red, #d93b3b); }
+.sec-count { font-weight: 500; color: var(--text2); margin-left: 4px; }
+.section.red .sec-count { color: inherit; }

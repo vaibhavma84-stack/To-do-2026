@@ -37,6 +37,20 @@ websites you haven't visited in a while, but not for apps added to the Home Scre
 - **Quick Find** (top of the main screen) searches titles, notes, checklists, tags,
   projects and areas.
 
+### Morning Briefing
+
+The first list on the main screen. It shows your port call (in port now, or the next one)
+with its checklists, then what's overdue, due today, reminders, today's to-dos, ShipPalm
+jobs overdue or due this week, and deadlines coming up this week. **Share** sends it as
+text for the morning meeting. The first time you open the app each day before noon, it
+starts on the briefing (turn this off in Settings).
+
+### Photos
+
+Add photos to a to-do (**Add Photo** in the to-do) or a port call (**Photos** in the form).
+Tap a photo to see it full screen, share it or delete it. Photos are shrunk to save space,
+kept on the phone, and included in backup files.
+
 ### Gestures
 
 | Do this | To |

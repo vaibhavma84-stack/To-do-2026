@@ -26,6 +26,7 @@ const ctx = () => ({ today: store.today(), keep: S.keep });
 const data = () => store.data;
 
 const VIEWS = {
+  briefing: { title: 'Morning Briefing', icon: 'sunrise' },
   inbox: { title: 'Inbox', icon: 'inbox' },
   today: { title: 'Today', icon: 'sun' },
   upcoming: { title: 'Upcoming', icon: 'calendar' },
@@ -43,6 +44,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 const ICONS = {
   inbox: '<path d="M3 13h5l1.5 3h5l1.5-3h5"/><path d="M5.5 5h13L21 13v6H3v-6z"/>',
+  sunrise: '<path d="M4 18a8 8 0 0 1 16 0"/><path d="M2 21h20M12 3v4M9.5 5.5 12 3l2.5 2.5M4.2 11.2l1.4 1.4M19.8 11.2l-1.4 1.4"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4"/>',
@@ -571,7 +573,7 @@ function homeView() {
   return `<header class="home-top"><button type="button" class="search-pill" data-act="search">${icon('search')}<span>Quick Find</span></button><button type="button" class="icon-btn" data-go="settings" aria-label="Settings">${icon('sliders')}</button></header>
     ${installHint()}
     ${store.saveError ? '<div class="warn">Your changes could not be saved on this phone. Free some storage, then try again.</div>' : ''}
-    <nav class="group">${row('inbox', c.inbox)}</nav>
+    <nav class="group">${row('briefing')}${row('inbox', c.inbox)}</nav>
     <nav class="group">${row('today', c.today, c.due)}${row('upcoming')}${row('anytime')}${row('someday')}</nav>
     <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}</nav>
     <nav class="group">${row('logbook')}${row('trash')}</nav>
@@ -800,6 +802,70 @@ function portLogView(id) {
   return topbar('', log.length ? `<button type="button" class="text-btn" data-act="logExport">Export</button>` : '') + viewTitle('portlog')
     + (log.length ? h : empty('anchor', 'No port calls logged yet', 'Tap + to add a port call with its arrival and departure dates.'))
     + (log.length ? '<p class="hint">Tap a port call to see its details. Export saves the whole log as a spreadsheet file (CSV) that opens in Numbers or Excel.</p>' : '');
+}
+
+// ---------- morning briefing ----------
+
+function portLine(e, today) {
+  if (!e) return '';
+  const days = D.diffDays(today, e.arrival || e.departure);
+  if (e.arrival && e.arrival <= today) {
+    const dep = e.departure ? `sailing ${dateTime(e.departure, e.departureTime, today)}` : 'no departure date yet';
+    return `In port: ${e.port || 'port'}${e.terminal ? ` (${e.terminal})` : ''} · ${dep}`;
+  }
+  return `Next port: ${e.port || 'port'} · arriving ${dateTime(e.arrival, e.arrivalTime, today) || '?'}${days > 1 ? ` (in ${days} days)` : ''}`;
+}
+
+const progress = (t) => (t.checklist.length ? ` · ${t.checklist.filter((c) => c.done).length}/${t.checklist.length} done` : '');
+
+function briefingView() {
+  const today = store.today();
+  const b = V.briefing(data(), ctx());
+  const longDate = D.parse(today).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const section = (title, tasks, cls = '') => (tasks.length ? `<h2 class="section ${cls}">${title} <span class="sec-count">${tasks.length}</span></h2>${list(tasks)}` : '');
+  const port = b.inPort || b.next;
+  let h = topbar('', `<button type="button" class="text-btn" data-act="briefingShare">Share</button>`)
+    + `<h1 class="vtitle">${icon('sunrise', 'c-briefing')}<span>Morning Briefing</span></h1><p class="pc-sub">${esc(longDate)}</p>`;
+  h += `<h2 class="section">Port</h2><div class="card">`
+    + (port ? `<button type="button" class="srow" data-act="logView" data-id="${port.id}">${icon('anchor', 'c-portlog')}<span>${esc(portLine(port, today))}</span>${icon('chevron', 'chev')}</button>`
+      : `<div class="srow muted">${icon('anchor', 'c-muted')}<span>No port call coming up. Add one in Port Log.</span></div>`)
+    + b.portChecklists.map((t) => `<button type="button" class="srow" data-act="pcTodo" data-id="${t.id}">${icon(t.status === 'done' ? 'check' : 'checklist', 'c-checklists')}<span>${esc(t.title)}<br><span class="muted small">${esc(D.whenLabel(t.when, today))}${progress(t)}</span></span>${icon('chevron', 'chev')}</button>`).join('')
+    + `</div>`;
+  h += section('Overdue', b.overdue, 'red');
+  h += section('Due today', b.dueToday);
+  h += section('Reminders today', b.reminders);
+  h += section('Today', b.todayList.filter((t) => !b.reminders.includes(t)));
+  if (b.jobsOverdue.length || b.jobsWeek.length) {
+    h += `<h2 class="section">ShipPalm jobs</h2><div class="card">
+      <div class="srow">${icon('flag', b.jobsOverdue.length ? 'red' : 'c-muted')}<span>${plural(b.jobsOverdue.length, 'job')} overdue · ${b.jobsWeek.length} due in the next 7 days</span></div></div>`;
+    h += list([...b.jobsOverdue.slice(0, 5), ...b.jobsWeek.slice(0, 5)]);
+    if (b.jobsOverdue.length + b.jobsWeek.length > 10) h += `<p class="hint">Showing the first few. The rest are in Today and Upcoming.</p>`;
+  }
+  h += section('Coming up this week', b.week);
+  const quiet = !b.overdue.length && !b.dueToday.length && !b.todayList.length && !b.jobsOverdue.length && !b.jobsWeek.length && !b.week.length;
+  if (quiet) h += empty('sunrise', 'Nothing due', 'A quiet day.');
+  if (b.inbox) h += `<p class="hint">${plural(b.inbox, 'to-do')} in the Inbox still to sort.</p>`;
+  return h;
+}
+
+// Plain text for the morning meeting, to share or paste.
+function briefingText() {
+  const today = store.today();
+  const b = V.briefing(data(), ctx());
+  const line = (t) => `- ${t.title}${t.deadline && t.deadline !== today ? ` (due ${D.shortDate(t.deadline, today)})` : ''}`;
+  const part = (title, tasks) => (tasks.length ? `\n${title}:\n${tasks.map(line).join('\n')}` : '');
+  const port = b.inPort || b.next;
+  return [
+    `Morning Briefing – ${D.parse(today).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}`,
+    port ? `\n${portLine(port, today)}` + b.portChecklists.map((t) => `\n- ${t.title}: ${D.whenLabel(t.when, today)}${progress(t)}`).join('') : '',
+    part('Overdue', b.overdue),
+    part('Due today', b.dueToday),
+    part('Reminders today', b.reminders.map((t) => ({ ...t, title: `${D.timeLabel(t.reminder)} ${t.title}` }))),
+    part('Today', b.todayList.filter((t) => !b.reminders.includes(t))),
+    b.jobsOverdue.length || b.jobsWeek.length ? `\nShipPalm jobs: ${b.jobsOverdue.length} overdue, ${b.jobsWeek.length} due in the next 7 days` : '',
+    part('Overdue jobs', b.jobsOverdue),
+    part('Coming up this week', b.week),
+  ].filter(Boolean).join('\n');
 }
 
 // The details of one port call.
@@ -1053,6 +1119,9 @@ function settingsView() {
   return topbar() + `<h1 class="vtitle">${icon('sliders', 'c-muted')}<span>Settings</span></h1>
     <h2 class="section">Appearance</h2>
     <div class="segmented">${seg('system', 'Automatic')}${seg('light', 'Light')}${seg('dark', 'Dark')}</div>
+    <h2 class="section">Morning Briefing</h2>
+    <div class="card"><button type="button" class="srow" data-act="briefingAuto">${icon('sunrise', 'c-briefing')}<span>Open it first thing each morning</span><span class="f-val muted">${d.settings.briefingOnOpen === false ? 'Off' : 'On'}</span></button></div>
+    <p class="hint">The first time you open the app each day, before noon, it starts on the Morning Briefing.</p>
     <h2 class="section">Reminders</h2>
     <div class="card">
       ${notificationRow()}
@@ -1116,6 +1185,7 @@ function render() {
       case 'settings': html = settingsView(); break;
       case 'checklists': html = checklistsView(); break;
       case 'portlog': html = portLogView(r.id); break;
+      case 'briefing': html = briefingView(); break;
       default: html = homeView();
     }
   } catch (e) {
@@ -1827,6 +1897,14 @@ const actions = {
   tplOpen: (b) => templateMenu(b.dataset.id),
   logOpen: (b) => openLog(b.dataset.id),
   logView: (b) => go(`portlog/${b.dataset.id}`),
+  briefingShare: async () => {
+    const text = briefingText();
+    try {
+      if (navigator.share) { await navigator.share({ text }); return; }
+    } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(text); toast('Briefing copied. Paste it anywhere.'); } catch { shareFile(text, `briefing-${store.today()}.txt`, 'text/plain'); }
+  },
+  briefingAuto: () => store.setSetting('briefingOnOpen', !data().settings.briefingOnOpen),
   photoLog: (b) => {
     const lid = b.dataset.log;
     const pid = b.dataset.photo;
@@ -1977,6 +2055,16 @@ setupGestures(main, {
 // ---------- start ----------
 
 applyTheme();
+// The first time the app is opened each day, before noon, it starts on the briefing.
+(() => {
+  const today = store.today();
+  if (data().settings.briefingOnOpen === false || data().settings.lastBriefing === today) return;
+  if (new Date().getHours() >= 12 || S.route.view !== 'home') return;
+  data().settings.lastBriefing = today;
+  store.save();
+  history.replaceState(null, '', '#/briefing');
+  S.route = parseHash();
+})();
 render();
 navigator.storage?.persist?.().catch(() => {});
 

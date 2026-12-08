@@ -195,3 +195,42 @@ export function search(d, query) {
       .slice(0, 60),
   };
 }
+
+// ---- Morning briefing ----
+
+const isJob = (t) => (t.extId || '').startsWith('shippalm:');
+
+// Everything worth saying at the morning meeting, from what's already in the app.
+// The port call: in port now, else the next one. Port call checklist to-dos and
+// ShipPalm jobs are counted on their own, so they aren't listed twice.
+export function briefing(d, ctx, { week = 7 } = {}) {
+  const today = ctx.today;
+  const soon = addDays(today, week);
+  const open = d.tasks.filter((t) => !t.trashed && t.status === 'open' && inLiveProject(d, t));
+  const portTodoIds = new Set(d.portLog.flatMap((e) => Object.values(e.todoIds || {})));
+
+  const dated = d.portLog.filter((e) => e.arrival || e.departure).slice()
+    .sort((a, b) => (b.arrival || b.departure).localeCompare(a.arrival || a.departure));
+  const current = dated.find((e) => e.arrival && e.arrival <= today && (!e.departure || e.departure >= today));
+  const inPort = current && !dated.some((x) => x !== current && (x.arrival || '') > current.arrival && (x.arrival || '') <= today) ? current : null;
+  const next = dated.filter((e) => (e.arrival || e.departure) > today).sort((a, b) => (a.arrival || a.departure).localeCompare(b.arrival || b.departure))[0] || null;
+  const portChecklists = (e) => (e ? Object.values(e.todoIds || {}).map((id) => d.tasks.find((t) => t.id === id)).filter((t) => t && !t.trashed) : []);
+
+  const jobs = open.filter(isJob);
+  const rest = open.filter((t) => !isJob(t) && !portTodoIds.has(t.id));
+  const byDeadline = (a, b) => a.deadline.localeCompare(b.deadline);
+  return {
+    today,
+    inPort,
+    next,
+    portChecklists: portChecklists(inPort || next).sort((a, b) => (a.when || '').localeCompare(b.when || '')),
+    overdue: rest.filter((t) => t.deadline && t.deadline < today).sort(byDeadline),
+    dueToday: rest.filter((t) => t.deadline === today),
+    todayList: sortTasks(rest.filter((t) => isDate(t.when) && t.when <= today && !(t.deadline && t.deadline <= today))),
+    reminders: rest.filter((t) => t.reminder && t.when === today).sort((a, b) => a.reminder.localeCompare(b.reminder)),
+    week: rest.filter((t) => t.deadline && t.deadline > today && t.deadline <= soon).sort(byDeadline),
+    jobsOverdue: jobs.filter((t) => t.deadline && t.deadline < today).sort(byDeadline),
+    jobsWeek: jobs.filter((t) => t.deadline && t.deadline >= today && t.deadline <= soon).sort(byDeadline),
+    inbox: inboxTasks(d, ctx).length,
+  };
+}
