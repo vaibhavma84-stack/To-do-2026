@@ -1152,7 +1152,7 @@ function settingsView() {
     <p class="hint">Everything is stored only on this iPhone. Export a backup now and then, and save it to Files or iCloud Drive.</p>
     <h2 class="section">Data</h2>
     <div class="card"><button type="button" class="srow danger" data-act="eraseAll">${icon('trash')}<span>Erase all data</span></button></div>
-    <p class="hint">${plural(d.tasks.length, 'to-do')} · ${plural(d.projects.length, 'project')} · ${plural(d.areas.length, 'area')}<br>To-do 2026 · version 1.1</p>`;
+    <p class="hint">${plural(d.tasks.length, 'to-do')} · ${plural(d.projects.length, 'project')} · ${plural(d.areas.length, 'area')}<br>To-do 2026 · version 1.2 (8 Dec 2026)</p>`;
 }
 
 function notificationRow() {
