@@ -7,6 +7,7 @@ import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
 import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from './importer.js';
 import { readXlsx, isXlsx } from './xlsx.js';
+import { addPhoto, deletePhoto, photoURL, showPhotos, cleanUp, exportPhotos, importPhotos } from './photos.js';
 import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry, stayLabel, callState } from './portlog.js';
 
 // ---------- setup ----------
@@ -59,6 +60,7 @@ const ICONS = {
   repeat: '<path d="m17 2 3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
   list: '<path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4.5" cy="6" r=".6"/><circle cx="4.5" cy="12" r=".6"/><circle cx="4.5" cy="18" r=".6"/>',
   notes: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 19h4"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   checklist: '<path d="m3 6 2 2 3-3M3 13l2 2 3-3M12 7h9M12 14h9M12 20h9"/>',
   area: '<path d="m12 2.5 8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5z"/><path d="m3.5 7.25 8.5 4.75 8.5-4.75M12 12v9.5"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
@@ -459,6 +461,7 @@ function taskRow(t, o = {}) {
   if (t.repeat) bits.push(icon('repeat', 'm-ic'));
   if (t.checklist.length) bits.push(`<span class="m-cl">${icon('checklist')}${t.checklist.filter((c) => c.done).length}/${t.checklist.length}</span>`);
   if (t.notes.trim()) bits.push(icon('notes', 'm-ic'));
+  if (t.photos?.length) bits.push(icon('camera', 'm-ic'));
   for (const tag of t.tags) bits.push(`<span class="m-tag">${esc(tag)}</span>`);
   const meta = bits.filter(Boolean).join('');
   const selected = S.sel && S.sel.has(t.id);
@@ -848,6 +851,7 @@ function portCallView(id) {
       ${row('Observed', e.densityObserved)}
       ${diff ? `<div class="density-diff">${esc(diff)}</div>` : ''}
     </div>
+    ${e.photos?.length ? `<h2 class="section">Photos</h2>${photoStrip(e.photos).replace(/data-photo="/g, 'data-act="photoLog" data-log="' + e.id + '" data-photo="')}` : ''}
     <h2 class="section">Notes</h2>
     <div class="card pc-notes">${e.notes ? esc(e.notes).replace(/\n/g, '<br>') : '<span class="muted">No notes</span>'}</div>
     ${others.length ? `<h2 class="section">Other visits to ${esc(e.port)}</h2><div class="card">${others.map(logRow).join('')}</div>` : ''}`;
@@ -894,6 +898,8 @@ function logFormHTML(e) {
       <div class="lf"><span class="lf-label">Observed</span><input type="text" inputmode="decimal" data-lf="densityObserved" value="${esc(e.densityObserved)}" placeholder="e.g. 1.015" data-nocaps="1"></div>
       <div class="density-diff"></div>
     </div>
+    <h2 class="section">Photos</h2>
+    <div class="log-photos">${photoStrip(e.photos || [], { add: true })}</div>
     <h2 class="section">Notes</h2>
     <textarea class="in-field log-notes" data-lf="notes" rows="5" placeholder="Anything to remember for next time">${esc(e.notes)}</textarea>`;
 }
@@ -922,6 +928,20 @@ function openLog(id) {
     mount: (el, sh) => {
       const notes = el.querySelector('.log-notes');
       autosize(notes);
+      const phBox = el.querySelector('.log-photos');
+      const drawPhotos = () => { phBox.innerHTML = photoStrip(e().photos || [], { add: true }); showPhotos(phBox); };
+      showPhotos(phBox);
+      el.addEventListener('change', async (ev) => {
+        if (!ev.target.matches('[data-photo-add]')) return;
+        const ids = await savePicked(ev.target);
+        if (ids.length && e()) { store.updateLog(lid, { photos: [...(e().photos || []), ...ids] }); drawPhotos(); }
+      });
+      phBox.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-photo]');
+        if (!b) return;
+        const pid = b.dataset.photo;
+        viewPhoto(pid, () => { store.updateLog(lid, { photos: e().photos.filter((x) => x !== pid) }); dropPhoto(pid); drawPhotos(); });
+      });
       const copyBox = el.querySelector('.log-copy');
       const diffBox = el.querySelector('.density-diff');
       const showCopy = () => {
@@ -1103,6 +1123,7 @@ function render() {
     html = topbar() + `<div class="warn">Something went wrong: ${esc(e.message)}</div>`;
   }
   main.innerHTML = html + selectBar();
+  if (main.querySelector('img[data-photo-src]')) showPhotos(main);
   main.dataset.view = r.view;
   main.classList.toggle('selecting', !!S.sel);
   fab.hidden = !!S.sel || ['logbook', 'trash', 'settings'].includes(r.view)
@@ -1156,13 +1177,15 @@ function editorHTML(t) {
     <div class="ed-head"><button type="button" class="check big ${t.status}" data-e="toggle" aria-label="Complete"></button><textarea class="ed-title" rows="1" placeholder="New To-Do" enterkeyhint="next">${esc(t.title)}</textarea></div>
     <textarea class="ed-notes" rows="2" placeholder="Notes">${esc(t.notes)}</textarea>
     <div class="ed-checklist"></div>
+    <div class="ed-photos"></div>
     <div class="ed-fields card"></div>`;
 }
 
 function checklistHTML(t) {
   return t.checklist.map((c) => `<div class="ci ${c.done ? 'done' : ''}" data-ci="${c.id}"><button type="button" class="ci-check" data-c="toggle" aria-label="Toggle item"></button><textarea class="ci-text" rows="1" placeholder="Item" enterkeyhint="next" autocomplete="off">${esc(c.title)}</textarea><button type="button" class="ci-del" data-c="del" aria-label="Remove item">${icon('x')}</button></div>`).join('')
     + `<div class="ci-adds"><button type="button" class="ci-add" data-c="add">${icon('plus')}<span>Add item</span></button>`
-    + `<button type="button" class="ci-add" data-c="tpl">${icon('checklist')}<span>Add a Checklist</span></button></div>`;
+    + `<button type="button" class="ci-add" data-c="tpl">${icon('checklist')}<span>Add a Checklist</span></button>`
+    + `<label class="ci-add">${icon('camera')}<span>Add Photo</span><input type="file" accept="image/*" multiple hidden data-photo-add></label></div>`;
 }
 
 function fieldsHTML(t) {
@@ -1178,6 +1201,59 @@ function fieldsHTML(t) {
     + f('repeat', 'repeat', 'Repeat', esc(D.repeatLabel(t.repeat)), 'c-muted');
 }
 
+// ---------- photos ----------
+
+function photoStrip(ids, { add = false } = {}) {
+  if (!ids.length && !add) return '';
+  return `<div class="ph-strip">${ids.map((id) => `<button type="button" class="ph" data-photo="${id}" aria-label="Open photo"><img data-photo-src="${id}" alt=""></button>`).join('')}${add ? `<label class="ph ph-add">${icon('camera')}<span>Add</span><input type="file" accept="image/*" multiple hidden data-photo-add></label>` : ''}</div>`;
+}
+
+// Deletes a photo's image once nothing (a duplicated to-do, say) uses it any more.
+function dropPhoto(pid) {
+  if (!store.photoIds().includes(pid)) deletePhoto(pid).catch(() => {});
+}
+
+// Saves the picked images and hands back their ids.
+async function savePicked(input) {
+  const files = [...input.files];
+  input.value = '';
+  if (!files.length) return [];
+  toast(files.length > 1 ? `Adding ${files.length} photos…` : 'Adding photo…');
+  const ids = [];
+  for (const f of files) {
+    try { ids.push(await addPhoto(f)); } catch { toast('That photo could not be added'); }
+  }
+  if (ids.length) toast(ids.length > 1 ? `${ids.length} photos added` : 'Photo added');
+  return ids;
+}
+
+// Full-screen photo with Share and Delete. onDelete removes the id from its owner.
+async function viewPhoto(id, onDelete) {
+  const url = await photoURL(id, 'full');
+  if (!url) return toast('This photo is no longer on this phone');
+  const wrap = document.createElement('div');
+  wrap.className = 'ph-view';
+  wrap.innerHTML = `<img src="${url}" alt=""><div class="ph-bar"><button type="button" class="text-btn" data-v="close">Done</button><div class="spacer"></div><button type="button" class="icon-btn" data-v="share" aria-label="Share">${icon('share')}</button>${onDelete ? `<button type="button" class="icon-btn" data-v="del" aria-label="Delete">${icon('trash')}</button>` : ''}</div>`;
+  document.body.append(wrap);
+  const close = () => wrap.remove();
+  window.addEventListener('hashchange', close, { once: true });
+  wrap.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-v]');
+    if (!b) return;
+    if (b.dataset.v === 'close') close();
+    else if (b.dataset.v === 'share') {
+      const blob = await (await fetch(url)).blob();
+      const file = new File([blob], `photo-${store.today()}.jpg`, { type: 'image/jpeg' });
+      if (navigator.canShare?.({ files: [file] })) navigator.share({ files: [file] }).catch(() => {});
+      else { const a = document.createElement('a'); a.href = url; a.download = file.name; a.click(); }
+    } else if (b.dataset.v === 'del') {
+      // Close the photo first: the question sheet would open behind it.
+      close();
+      confirmSheet('Delete this photo?', 'Delete Photo', () => onDelete());
+    }
+  });
+}
+
 function openEditor(id) {
   const t = store.task(id);
   if (!t) return;
@@ -1190,6 +1266,20 @@ function bindEditor(el, id, sh) {
   const notes = el.querySelector('.ed-notes');
   const cl = el.querySelector('.ed-checklist');
   const fields = el.querySelector('.ed-fields');
+  const photosBox = el.querySelector('.ed-photos');
+  const drawPhotos = () => { photosBox.innerHTML = photoStrip(t().photos || []); showPhotos(photosBox); };
+  drawPhotos();
+  el.addEventListener('change', async (e) => {
+    if (!e.target.matches('[data-photo-add]')) return;
+    const ids = await savePicked(e.target);
+    if (ids.length && t()) { store.updateTask(id, { photos: [...(t().photos || []), ...ids] }); drawPhotos(); }
+  });
+  photosBox.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-photo]');
+    if (!b) return;
+    const pid = b.dataset.photo;
+    viewPhoto(pid, () => { store.updateTask(id, { photos: t().photos.filter((x) => x !== pid) }); dropPhoto(pid); drawPhotos(); });
+  });
   requestAnimationFrame(() => { autosize(title); autosize(notes); });
   title.addEventListener('input', () => { autosize(title); store.updateTask(id, { title: title.value.replace(/\n/g, ' ') }); });
   title.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); notes.focus(); } });
@@ -1515,8 +1605,15 @@ async function shareFile(text, name, type) {
   return true;
 }
 
-function exportBackup() {
-  return shareFile(JSON.stringify(store.data, null, 2), `todo-2026-backup-${store.today()}.json`, 'application/json');
+// The backup file holds the photos too, so it can be large.
+async function exportBackup() {
+  const ids = [...new Set(store.photoIds())];
+  let photos = {};
+  if (ids.length) {
+    toast(`Preparing backup with ${plural(ids.length, 'photo')}…`);
+    photos = await exportPhotos(ids).catch(() => ({}));
+  }
+  return shareFile(JSON.stringify({ ...store.data, photos }), `todo-2026-backup-${store.today()}.json`, 'application/json');
 }
 
 // ---------- reminders: Apple Calendar and in-app notifications ----------
@@ -1695,8 +1792,10 @@ async function importBackup(file) {
   try {
     const obj = JSON.parse(await file.text());
     if (!obj || !Array.isArray(obj.tasks)) throw new Error('not a backup');
-    confirmSheet(`Replace everything on this phone with this backup (${obj.tasks.length} to-dos)?`, 'Restore Backup', () => {
-      store.replaceAll(obj);
+    const { photos, ...rest } = obj;
+    confirmSheet(`Replace everything on this phone with this backup (${obj.tasks.length} to-dos${photos && Object.keys(photos).length ? `, ${plural(Object.keys(photos).length, 'photo')}` : ''})?`, 'Restore Backup', async () => {
+      if (photos) await importPhotos(photos).catch(() => toast('Some photos could not be restored'));
+      store.replaceAll(rest);
       applyTheme();
       toast('Backup restored');
     });
@@ -1728,6 +1827,11 @@ const actions = {
   tplOpen: (b) => templateMenu(b.dataset.id),
   logOpen: (b) => openLog(b.dataset.id),
   logView: (b) => go(`portlog/${b.dataset.id}`),
+  photoLog: (b) => {
+    const lid = b.dataset.log;
+    const pid = b.dataset.photo;
+    viewPhoto(pid, () => { store.updateLog(lid, { photos: (store.logEntry(lid)?.photos || []).filter((x) => x !== pid) }); dropPhoto(pid); });
+  },
   pcTodo: (b) => openEditor(b.dataset.id),
   logExport: () => {
     const log = sortedLog(data().portLog);
@@ -1882,3 +1986,6 @@ if ('serviceWorker' in navigator) {
 
 // For testing in a browser console.
 window.__todo = { store, render };
+
+// Photos of deleted to-dos and port calls are removed a little after start-up.
+setTimeout(() => { if ('indexedDB' in window) cleanUp(store.photoIds()).catch(() => {}); }, 4000);

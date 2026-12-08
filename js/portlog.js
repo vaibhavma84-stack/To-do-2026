@@ -75,5 +75,5 @@ export function searchLog(log, qs) {
 
 export function isEmptyEntry(e) {
   return !e.port.trim() && !e.notes.trim() && !e.cargo.trim() && !e.manifoldConnection.trim() && !e.terminal.trim()
-    && !e.manifolds.length && !e.rate && !e.pumps.trim() && !e.densityExpected && !e.densityObserved;
+    && !e.manifolds.length && !(e.photos || []).length && !e.rate && !e.pumps.trim() && !e.densityExpected && !e.densityObserved;
 }

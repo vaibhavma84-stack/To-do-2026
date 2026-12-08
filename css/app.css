@@ -488,3 +488,15 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .pc-notes { padding: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .muted.small { font-size: 13px; }
 .srow .tpl-pc { margin-left: auto; border: 0; background: var(--bg2); border-radius: 8px; padding: 6px 8px; font-size: 15px; max-width: 55%; }
+
+/* photos */
+.ed-photos .ph-strip { margin: 4px 0 12px; }
+.ph-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin: 0 0 8px; }
+.ph { position: relative; display: block; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--bg2); padding: 0; }
+.ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ph.missing::after { content: 'Missing'; position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; color: var(--text2); }
+.ph-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--accent); font-size: 14px; border: 1.5px dashed var(--line); background: transparent; cursor: pointer; }
+.ph-view { position: fixed; inset: 0; z-index: 200; background: #000; display: flex; align-items: center; justify-content: center; }
+.ph-view img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.ph-bar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: linear-gradient(rgba(0, 0, 0, 0.6), transparent); color: #fff; }
+.ph-bar .text-btn, .ph-bar .icon-btn { color: #fff; }

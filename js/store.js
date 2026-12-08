@@ -23,7 +23,7 @@ export const emptyData = () => ({
 const taskDefaults = () => ({
   title: '', notes: '', checklist: [], tags: [], when: null, evening: false, deadline: null,
   projectId: null, areaId: null, headingId: null, repeat: null, reminder: null, status: 'open',
-  completedAt: null, trashed: false, trashedBy: null, extId: null,
+  completedAt: null, trashed: false, trashedBy: null, extId: null, photos: [],
 });
 
 const projectDefaults = () => ({
@@ -37,7 +37,7 @@ export const logDefaults = () => ({
   port: '', terminal: '', arrival: null, arrivalTime: '', departure: null, departureTime: '', operation: '', cargo: '',
   manifoldConnection: '', side: '', manifolds: [],
   rate: '', rateUnit: 'm³/h', pumps: '', booster: null, heater: null, cargoTemp: '',
-  densityExpected: '', densityObserved: '', notes: '', todoIds: {},
+  densityExpected: '', densityObserved: '', notes: '', todoIds: {}, photos: [],
 });
 
 // What carries over from a previous visit to the same port.
@@ -565,6 +565,11 @@ export class Store {
     this.batch(() => {
       for (const e of this.data.portLog) if ((e.departure || e.arrival || '') >= today) this.syncPortCall(e.id);
     });
+  }
+
+  // Every photo id still in use (to-dos, trashed ones too, and port calls).
+  photoIds() {
+    return [...this.data.tasks, ...this.data.portLog].flatMap((x) => x.photos || []);
   }
 
   lastVisit(port, excludeId = null) {
