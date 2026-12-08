@@ -2,6 +2,7 @@
 // Nothing is sent anywhere.
 import { todayStr, nextRepeat, isDate, addDays, diffDays } from './dates.js';
 import { fixCaps, cleanWord, DEFAULT_CAPS, DEFAULT_MEANINGS } from './text.js';
+import { BUILT_IN_TEMPLATES } from './templates.js';
 
 export const STORAGE_KEY = 'todo2026.v1';
 
@@ -9,8 +10,9 @@ export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().to
 
 // capsWords: words always written a set way (see text.js).
 // capsApplied: whether text saved before that list existed has been fixed yet.
+// templates: saved checklists, [{ id, title, items: [text] }].
 export const emptyData = () => ({
-  version: 1, tasks: [], projects: [], areas: [], tags: [],
+  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [],
   settings: {
     theme: 'system', installHintDismissed: false,
     capsWords: [...DEFAULT_CAPS], capsMeanings: { ...DEFAULT_MEANINGS }, capsApplied: true,
@@ -32,7 +34,8 @@ export function normalize(d) {
   const base = emptyData();
   if (!d || typeof d !== 'object') return base;
   const out = { ...base, ...d };
-  for (const k of ['tasks', 'projects', 'areas', 'tags']) if (!Array.isArray(out[k])) out[k] = [];
+  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates']) if (!Array.isArray(out[k])) out[k] = [];
+  out.templates = out.templates.filter((t) => t && t.id).map((t) => ({ title: '', items: [], ...t }));
   out.tasks = out.tasks.filter((t) => t && t.id).map((t) => ({ ...taskDefaults(), ...t }));
   out.projects = out.projects.filter((p) => p && p.id).map((p) => ({ ...projectDefaults(), ...p }));
   out.areas = out.areas.filter((a) => a && a.id);
@@ -52,6 +55,11 @@ export class Store {
     this.clock = clock;
     this.listeners = new Set();
     this.data = this.load();
+    if (!this.data.settings.templatesSeeded) {
+      // First run with checklists: add the built-in ones (once, so deleted ones stay deleted).
+      this.data.templates.push(...BUILT_IN_TEMPLATES.map((t) => ({ id: uid(), title: t.title, items: [...t.items] })));
+      this.data.settings.templatesSeeded = true;
+    }
     if (!this.data.settings.capsApplied) {
       // Data saved before the capitalisation list existed: fix it once.
       this.applyCaps();
@@ -83,6 +91,7 @@ export class Store {
       for (const h of p.headings) h.title = this.caps(h.title);
     }
     for (const a of d.areas) a.title = this.caps(a.title);
+    for (const t of d.templates || []) { t.title = this.caps(t.title); t.items = t.items.map((x) => this.caps(x)); }
     d.tags = [...new Set(d.tags.map((x) => this.caps(x)))];
   }
 
@@ -389,6 +398,36 @@ export class Store {
     }
     this.data.areas = this.data.areas.filter((a) => a.id !== id);
     this.save();
+  }
+
+  // ---- Checklist templates ----
+
+  template(id) { return this.data.templates.find((t) => t.id === id); }
+
+  saveTemplate({ id, title, items }) {
+    title = this.caps(cleanWord(title));
+    items = items.map((x) => this.caps(x.trim())).filter(Boolean);
+    let t = id && this.template(id);
+    if (t) Object.assign(t, { title, items });
+    else { t = { id: uid(), title, items }; this.data.templates.push(t); }
+    this.save();
+    return t;
+  }
+
+  deleteTemplate(id) {
+    this.data.templates = this.data.templates.filter((t) => t.id !== id);
+    this.save();
+  }
+
+  // Add a checklist's items to a to-do, skipping any it already has.
+  applyTemplate(taskId, templateId) {
+    const t = this.task(taskId);
+    const tpl = this.template(templateId);
+    if (!t || !tpl) return 0;
+    const have = new Set(t.checklist.map((c) => c.title.toLowerCase()));
+    const add = tpl.items.filter((x) => !have.has(x.toLowerCase())).map((title) => ({ id: uid(), title, done: false }));
+    this.updateTask(taskId, { checklist: [...t.checklist, ...add] });
+    return add.length;
   }
 
   // ---- Trash, tags, settings, backup ----

@@ -61,6 +61,23 @@ Give a to-do a **Reminder** time in its details. It goes off on the to-do's When
   Deadlines become all-day events with alerts at 9 am the day before and on the day.
   Repeating to-dos repeat in Calendar too.
 
+### Checklists
+
+**Checklists** on the main screen holds ready-made lists: Arrival, Arrival Immingham,
+Departure, Bunkering, Cargo Operations, Joining Ship, Signing Off and Travel Packing.
+They are general starting points, so edit them to match your ship and company.
+
+- Tap one to add it as a to-do (Today, Tomorrow, a date, or Inbox) with every item to tick off.
+- Type its name in a new to-do (`arrival immingham tomorrow`) and its items come with it.
+- In a to-do, **Add a Checklist** adds a checklist's items; ••• → **Save as Checklist**
+  keeps a to-do's items as a new checklist.
+
+### Always-capitalised words
+
+BWRB (Ballast Water Record Book), GRB (Garbage Record Book) and DLB (Deck Log Book) are
+written in capitals however you type them. Add more words, with their meanings, in Settings.
+Quick Find matches a short form and its meaning, so searching "garbage" finds GRB.
+
 ### Typing dates in a new to-do
 
 The title of a new to-do understands a few phrases, shown before you add it:
@@ -72,6 +89,10 @@ The title of a new to-do understands a few phrases, shown before you add it:
 | `someday` | Someday |
 | `by friday`, `due 20 jan` | Deadline |
 | `#home` | Tag |
+
+Several jobs in one line become separate to-dos: `tommorow complete cargo plan and bwrb`
+adds **Complete cargo plan** and **Complete BWRB** for tomorrow. Tap **Keep as one** if
+it's really one job.
 
 ## Backups
 
@@ -95,5 +116,7 @@ npm test                      # unit tests (Node 20+)
 | `js/dates.js` | Date arithmetic, labels, and quick-entry parsing |
 | `js/gestures.js` | Hold-and-drag reordering and swipe actions |
 | `js/ics.js` | Calendar files for reminders and deadlines |
+| `js/text.js` | Always-capitalised words and splitting one line into several jobs |
+| `js/templates.js` | Built-in checklists and matching a title to one |
 | `sw.js` | Offline copy of the app. Bump `VERSION` when files change |
 | `tools/make_icons.py` | Draws the app icons |

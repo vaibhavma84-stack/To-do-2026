@@ -4,6 +4,7 @@ import * as D from './dates.js';
 import { buildICS } from './ics.js';
 import { setupGestures } from './gestures.js';
 import { fixCaps, splitJobs, cleanJob } from './text.js';
+import { matchTemplate } from './templates.js';
 
 // ---------- setup ----------
 
@@ -28,6 +29,7 @@ const VIEWS = {
   someday: { title: 'Someday', icon: 'box' },
   logbook: { title: 'Logbook', icon: 'book' },
   trash: { title: 'Trash', icon: 'trash' },
+  checklists: { title: 'Checklists', icon: 'checklist' },
 };
 
 // ---------- small helpers ----------
@@ -563,6 +565,7 @@ function homeView() {
     ${store.saveError ? '<div class="warn">Your changes could not be saved on this phone. Free some storage, then try again.</div>' : ''}
     <nav class="group">${row('inbox', c.inbox)}</nav>
     <nav class="group">${row('today', c.today, c.due)}${row('upcoming')}${row('anytime')}${row('someday')}</nav>
+    <nav class="group">${row('checklists', d.templates.length)}</nav>
     <nav class="group">${row('logbook')}${row('trash')}</nav>
     ${lists ? `<section class="lists">${lists}</section>` : ''}
     <button type="button" class="new-list" data-act="newList">${icon('plus')}<span>New List</span></button>`;
@@ -650,6 +653,79 @@ function trashView() {
   return topbar('', n ? `<button type="button" class="text-btn danger" data-act="emptyTrash">Empty</button>` : '') + viewTitle('trash')
     + (n ? `<div class="tlist">${t.projects.map((p) => projectRow(p, { trash: true, count: false })).join('')}${t.tasks.map((x) => taskRow(x, { trash: true })).join('')}</div><p class="hint">Tap an item to restore it or delete it for good.</p>`
       : empty('trash', 'Trash is empty'));
+}
+
+function checklistsView() {
+  const tpls = data().templates.slice().sort((a, b) => a.title.localeCompare(b.title));
+  return topbar() + viewTitle('checklists')
+    + (tpls.length
+      ? `<div class="card">${tpls.map((t) => `<button type="button" class="srow" data-act="tplOpen" data-id="${t.id}">${icon('checklist', 'c-checklists')}<span>${esc(t.title)}<br><span class="caps-meaning">${plural(t.items.length, 'item')}</span></span>${icon('chevron', 'chev')}</button>`).join('')}</div>`
+      : empty('checklist', 'No checklists yet', 'Tap + to make one.'))
+    + `<p class="hint">Tap a checklist to add it as a to-do, with every item ready to tick off. Typing a checklist's name in a new to-do (“arrival immingham tomorrow”) adds it too.</p>`;
+}
+
+// Make a to-do from a checklist, for a given day (null: Inbox).
+function addFromTemplate(tplId, when, evening = false) {
+  const tpl = store.template(tplId);
+  if (!tpl) return;
+  const t = store.addTask({ title: tpl.title, when, evening, checklist: tpl.items.map((title) => ({ id: uid(), title, done: false })) });
+  toast(`Added to ${destinationLabel(t)}`);
+}
+
+function templateMenu(id) {
+  const tpl = store.template(id);
+  const today = store.today();
+  actionSheet(`${tpl.title} · ${plural(tpl.items.length, 'item')}`, [
+    { label: 'Add to Today', icon: 'sun', fn: () => addFromTemplate(id, today) },
+    { label: 'Add to Tomorrow', icon: 'calendar', fn: () => addFromTemplate(id, D.addDays(today, 1)) },
+    { label: 'Choose a Date…', icon: 'calendar', fn: () => pickWhen({ when: null }, (when, evening) => addFromTemplate(id, when, evening)) },
+    { label: 'Add to Inbox', icon: 'inbox', fn: () => addFromTemplate(id, null) },
+    { label: 'Edit Checklist', icon: 'edit', fn: () => editTemplate(id) },
+    { label: 'Delete Checklist', icon: 'trash', danger: true, fn: () => confirmSheet(`Delete the “${tpl.title}” checklist? To-dos made from it keep their items.`, 'Delete', () => store.deleteTemplate(id)) },
+  ]);
+}
+
+function editTemplate(id = null, preset = null) {
+  const tpl = id ? store.template(id) : preset || { title: '', items: [] };
+  openSheet({
+    cls: 'editor',
+    html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">${id ? 'Edit Checklist' : 'New Checklist'}</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
+      <input class="in-field tpl-title" type="text" placeholder="Name, e.g. Arrival Immingham" value="${esc(tpl.title)}" autocomplete="off">
+      <textarea class="in-field tpl-items" rows="14" placeholder="One item per line">${esc(tpl.items.join('\n'))}</textarea>
+      <p class="hint">One item per line. Changes apply to to-dos you add from now on.</p>`,
+    mount: (el, sh) => {
+      const ti = el.querySelector('.tpl-title');
+      if (!id) ti.focus();
+      el.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x !== 'save') return sh.close();
+        const title = ti.value.trim();
+        if (!title) { toast('Give the checklist a name'); return; }
+        // Read the boxes before closing, while the last word is fixed on leaving them.
+        const items = el.querySelector('.tpl-items').value.split('\n');
+        sh.close();
+        store.saveTemplate({ id, title, items });
+        toast(id ? 'Checklist saved' : `“${store.caps(title)}” added to Checklists`);
+      });
+    },
+  });
+}
+
+function pickTemplate(onPick) {
+  const tpls = data().templates.slice().sort((a, b) => a.title.localeCompare(b.title));
+  openSheet({
+    cls: 'picker',
+    html: `<div class="sheet-bar"><span class="sheet-title left">Add a Checklist</span><button type="button" class="text-btn" data-x="1">Cancel</button></div>
+      <div class="pick-list">${tpls.map((t) => `<button type="button" class="pick-item" data-id="${t.id}">${icon('checklist', 'c-checklists')}<span>${esc(t.title)}</span><span class="muted">${t.items.length}</span></button>`).join('') || '<div class="pad muted">No checklists yet.</div>'}</div>`,
+    mount: (el, sh) => el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-x]')) return sh.close();
+      const b = e.target.closest('[data-id]');
+      if (!b) return;
+      sh.close();
+      onPick(b.dataset.id);
+    }),
+  });
 }
 
 function projectView(id) {
@@ -753,6 +829,7 @@ function render() {
       case 'project': html = projectView(r.id); break;
       case 'area': html = areaView(r.id); break;
       case 'settings': html = settingsView(); break;
+      case 'checklists': html = checklistsView(); break;
       default: html = homeView();
     }
   } catch (e) {
@@ -817,8 +894,9 @@ function editorHTML(t) {
 }
 
 function checklistHTML(t) {
-  return t.checklist.map((c) => `<div class="ci ${c.done ? 'done' : ''}" data-ci="${c.id}"><button type="button" class="ci-check" data-c="toggle" aria-label="Toggle item"></button><input type="text" value="${esc(c.title)}" placeholder="Item" enterkeyhint="next" autocomplete="off"><button type="button" class="ci-del" data-c="del" aria-label="Remove item">${icon('x')}</button></div>`).join('')
-    + `<button type="button" class="ci-add" data-c="add">${icon('checklist')}<span>Add checklist item</span></button>`;
+  return t.checklist.map((c) => `<div class="ci ${c.done ? 'done' : ''}" data-ci="${c.id}"><button type="button" class="ci-check" data-c="toggle" aria-label="Toggle item"></button><textarea class="ci-text" rows="1" placeholder="Item" enterkeyhint="next" autocomplete="off">${esc(c.title)}</textarea><button type="button" class="ci-del" data-c="del" aria-label="Remove item">${icon('x')}</button></div>`).join('')
+    + `<div class="ci-adds"><button type="button" class="ci-add" data-c="add">${icon('plus')}<span>Add item</span></button>`
+    + `<button type="button" class="ci-add" data-c="tpl">${icon('checklist')}<span>Add a Checklist</span></button></div>`;
 }
 
 function fieldsHTML(t) {
@@ -853,7 +931,8 @@ function bindEditor(el, id, sh) {
 
   const renderCL = (focusId) => {
     cl.innerHTML = checklistHTML(t());
-    if (focusId) cl.querySelector(`[data-ci="${focusId}"] input`)?.focus();
+    cl.querySelectorAll('.ci-text').forEach(autosize);
+    if (focusId) cl.querySelector(`[data-ci="${focusId}"] .ci-text`)?.focus();
   };
   const renderFields = () => { fields.innerHTML = fieldsHTML(t()); };
   renderCL();
@@ -862,7 +941,9 @@ function bindEditor(el, id, sh) {
   const setList = (fn) => store.updateTask(id, { checklist: fn(t().checklist.slice()) });
   cl.addEventListener('input', (e) => {
     const row = e.target.closest('[data-ci]');
-    if (row) setList((l) => l.map((c) => (c.id === row.dataset.ci ? { ...c, title: e.target.value } : c)));
+    if (!row) return;
+    autosize(e.target);
+    setList((l) => l.map((c) => (c.id === row.dataset.ci ? { ...c, title: e.target.value.replace(/\n/g, ' ') } : c)));
   });
   cl.addEventListener('keydown', (e) => {
     const row = e.target.closest('[data-ci]');
@@ -888,6 +969,12 @@ function bindEditor(el, id, sh) {
       const item = { id: uid(), title: '', done: false };
       setList((l) => [...l, item]);
       renderCL(item.id);
+    } else if (b.dataset.c === 'tpl') {
+      pickTemplate((tplId) => {
+        const n = store.applyTemplate(id, tplId);
+        renderCL();
+        toast(n ? `Added ${plural(n, 'item')}` : 'Those items are already here');
+      });
     } else if (b.dataset.c === 'toggle') {
       setList((l) => l.map((c) => (c.id === cid ? { ...c, done: !c.done } : c)));
       renderCL();
@@ -930,6 +1017,7 @@ function taskMenu(id, sh) {
       : { label: 'Mark as Canceled', icon: 'circleX', fn: () => { setTaskStatus(id, 'canceled'); sh.refresh(editorHTML(store.task(id))); } },
     (t.deadline || (t.reminder && D.isDate(t.when))) && { label: 'Add to Calendar', icon: 'calendar', fn: () => sendToCalendar([t]) },
     { label: 'Duplicate', icon: 'copy', fn: () => { store.duplicateTask(id); toast('Duplicated'); } },
+    t.checklist.length && { label: 'Save as Checklist', icon: 'checklist', fn: () => editTemplate(null, { title: t.title, items: t.checklist.map((c) => c.title).filter(Boolean) }) },
     { label: 'Move to Trash', icon: 'trash', danger: true, fn: () => { store.trashTask(id); sh.close(); toast('Moved to Trash', () => store.restoreTask(id)); } },
   ]);
 }
@@ -963,6 +1051,12 @@ function newTask(defaults = {}) {
   // One sentence can hold several jobs: "tomorrow complete cargo plan and bwrb" adds two
   // to-dos for tomorrow. The date, deadline and tags apply to each. "Keep as one" turns this off.
   let keepOne = false;
+  let useTpl = true; // attach the checklist a title names ("arrival immingham")
+  const tplFor = (title) => (useTpl ? matchTemplate(title, data().templates) : null);
+  const withChecklist = (title) => {
+    const tpl = tplFor(title);
+    return tpl ? tpl.items.map((x) => ({ id: uid(), title: x, done: false })) : [];
+  };
   const build = (titleText, notesText) => {
     const p = D.parseQuick(titleText, today);
     const f = { ...defaults, notes: notesText.trim() };
@@ -996,7 +1090,11 @@ function newTask(defaults = {}) {
             ? `<div class="qe-jobs"><span class="muted">Adding as one to-do.</span> <button type="button" class="text-btn" data-x="split">Split into separate to-dos</button></div>`
             : `<div class="qe-jobs"><div class="qe-jobs-head">Adds ${titles.length} to-dos:<button type="button" class="text-btn" data-x="one">Keep as one</button></div>${titles.map((x) => `<div class="qe-job"><span class="check"></span>${esc(x)}</div>`).join('')}</div>`;
         }
-        pv.innerHTML = `<div class="qe-chips">${chips.join('')}</div>${jobs}`;
+        const matched = titles.map((x) => matchTemplate(x, data().templates)).filter(Boolean);
+        const tplLine = !matched.length ? '' : useTpl
+          ? `<div class="qe-jobs qe-tpl">${icon('checklist', 'c-checklists')}<span>Adds the ${matched.map((m) => `<b>${esc(m.title)}</b>`).join(', ')} checklist</span><button type="button" class="text-btn" data-x="notpl">No checklist</button></div>`
+          : `<div class="qe-jobs qe-tpl"><span class="muted">No checklist.</span><button type="button" class="text-btn" data-x="tpl">Add ${esc(matched[0].title)}</button></div>`;
+        pv.innerHTML = `<div class="qe-chips">${chips.join('')}</div>${jobs}${tplLine}`;
       };
       preview();
       ti.addEventListener('input', preview);
@@ -1007,7 +1105,13 @@ function newTask(defaults = {}) {
         sh.close();
         if (!f.title && !f.notes) return;
         let t;
-        store.batch(() => { for (const title of titles) t = store.addTask({ ...f, title }); });
+        const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        store.batch(() => {
+          for (const title of titles) {
+            const tpl = tplFor(title);
+            t = store.addTask({ ...f, title: tpl && norm(tpl.title) === norm(title) ? tpl.title : title, checklist: withChecklist(title) });
+          }
+        });
         toast(titles.length > 1 ? `Added ${titles.length} to-dos to ${destinationLabel(t)}` : `Added to ${destinationLabel(t)}`);
       };
       ti.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
@@ -1015,7 +1119,7 @@ function newTask(defaults = {}) {
         const b = e.target.closest('[data-x]');
         if (!b) return;
         const x = b.dataset.x;
-        if (x === 'one' || x === 'split') { keepOne = x === 'one'; preview(); ti.focus(); } else if (x === 'add') add(); else sh.close();
+        if (x === 'one' || x === 'split') { keepOne = x === 'one'; preview(); ti.focus(); } else if (x === 'tpl' || x === 'notpl') { useTpl = x === 'tpl'; preview(); ti.focus(); } else if (x === 'add') add(); else sh.close();
       });
     },
   });
@@ -1259,6 +1363,7 @@ const actions = {
   theme: (b) => { store.setSetting('theme', b.dataset.v); applyTheme(); },
   export: () => exportBackup(),
   calendarAll: () => sendToCalendar(data().tasks),
+  tplOpen: (b) => templateMenu(b.dataset.id),
   capsAdd: () => {
     const w = main.querySelector('.caps-in').value.trim();
     const m = main.querySelector('.caps-mean').value.trim();
@@ -1370,7 +1475,7 @@ main.addEventListener('change', (e) => {
   }
 });
 
-fab.addEventListener('click', () => newTask(defaultsForRoute()));
+fab.addEventListener('click', () => (S.route.view === 'checklists' ? editTemplate() : newTask(defaultsForRoute())));
 
 setupGestures(main, {
   enabled: () => !S.sel && !stack.length,

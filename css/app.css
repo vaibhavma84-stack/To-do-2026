@@ -23,6 +23,7 @@
   --c-logbook: #3e9b4f;
   --c-trash: #8b8d98;
   --c-area: #5b6472;
+  --c-checklists: #d9822b;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   color-scheme: light;
@@ -326,8 +327,11 @@ button.cal-day:active { background: var(--bg2); }
 .ed-notes { margin: 8px 0 8px 38px; width: calc(100% - 38px); color: var(--text); line-height: 1.45; min-height: 44px; font-size: 16px; }
 .ed-checklist { margin: 0 0 14px 38px; }
 .ci { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
-.ci input { flex: 1; border: 0; outline: 0; background: transparent; padding: 10px 0; font-size: 16px; }
-.ci.done input { color: var(--text3); text-decoration: line-through; }
+.ci .ci-text {
+  flex: 1; border: 0; outline: 0; background: transparent; padding: 9px 0; font-size: 16px; line-height: 1.35;
+  resize: none; overflow: hidden; display: block;
+}
+.ci.done .ci-text { color: var(--text3); text-decoration: line-through; }
 .ci-check { width: 18px; height: 18px; border-radius: 50%; border: 1.6px solid var(--check); flex: none; position: relative; }
 .ci-check::before { content: ""; position: absolute; inset: -12px; }
 .ci.done .ci-check { background: var(--accent); border-color: var(--accent); }
@@ -425,3 +429,9 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .qe-jobs-head { display: flex; align-items: center; justify-content: space-between; color: var(--text2); }
 .qe-job { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 15px; }
 .qe-job .check { width: 16px; height: 16px; margin: 0; }
+.c-checklists { color: var(--c-checklists); }
+.ci-adds { display: flex; gap: 18px; flex-wrap: wrap; }
+.qe-tpl { display: flex; align-items: center; gap: 8px; }
+.qe-tpl > span { flex: 1; }
+.qe-tpl .ic { width: 18px; height: 18px; }
+.tpl-items { font-size: 16px; line-height: 1.5; }
