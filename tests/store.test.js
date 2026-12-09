@@ -5,7 +5,7 @@ import * as V from '../js/views.js';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
 const clock = () => new Date(2026, 11, 7, 10, 0); // 7 Dec 2026
-const make = () => new Store(memory(), clock);
+const make = () => { const s = new Store(memory(), clock); s.data.settings.portChecklists = true; return s; };
 const ctx = (s) => ({ today: s.today(), keep: new Set() });
 
 test('saves to storage and loads back', () => {

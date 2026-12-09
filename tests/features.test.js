@@ -6,7 +6,7 @@ import { buildICS } from '../js/ics.js';
 import { timeLabel, repeatLabel } from '../js/dates.js';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
-const make = () => new Store(memory(), () => new Date(2026, 11, 7, 10, 0));
+const make = () => { const s = new Store(memory(), () => new Date(2026, 11, 7, 10, 0)); s.data.settings.portChecklists = true; return s; };
 const titles = (l) => l.map((t) => t.title);
 const inbox = (s) => titles(V.inboxTasks(s.data, { today: s.today() }));
 

@@ -100,6 +100,7 @@ function parseHash() {
 }
 // Android: the Back button (or gesture) closes an open sheet instead of leaving the page.
 const ANDROID = /Android/i.test(navigator.userAgent);
+const BRIDGE = window.AndroidBridge || null; // inside the Android app
 const PHONE = ANDROID ? 'phone' : 'iPhone';
 let backPending = false;
 let hashAfterBack = null;
@@ -634,7 +635,7 @@ function backupHint() {
 }
 
 function installHint() {
-  const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const standalone = BRIDGE || window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   if (standalone || data().settings.installHintDismissed) return '';
   if (ANDROID) {
     return `<div class="install"><div>${icon('download')}</div><div><b>Install on your phone</b><br>${installPrompt
@@ -724,7 +725,9 @@ function trashView() {
 
 function checklistsView() {
   const tpls = data().templates.slice().sort((a, b) => a.title.localeCompare(b.title));
+  const on = !!data().settings.portChecklists;
   return topbar() + viewTitle('checklists')
+    + `<div class="card lcard"><label class="lf"><span class="lf-label">Add to port calls by themselves<br><span class="muted small">${on ? 'Arrival, departure and checklists set for port calls go on your to-do list on their days' : 'Off: port calls add no checklist to-dos'}</span></span><input type="checkbox" class="pc-auto" ${on ? 'checked' : ''}></label></div>`
     + (tpls.length
       ? `<div class="card">${tpls.map((t) => `<button type="button" class="srow" data-act="tplOpen" data-id="${t.id}">${icon('checklist', 'c-checklists')}<span>${esc(t.title)}<br><span class="caps-meaning">${plural(t.items.length, 'item')}${t.portCall ? ` · ${esc(PORT_CALL_DAYS.find(([v]) => v === pcValue(t.portCall))?.[1] || 'Port calls')}` : ''}</span></span>${icon('chevron', 'chev')}</button>`).join('')}</div>`
       : empty('checklist', 'No checklists yet', 'Tap + to make one.'))
@@ -1606,9 +1609,9 @@ function settingsView() {
 }
 
 function notificationRow() {
-  const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const standalone = BRIDGE || window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   if (!('Notification' in window)) {
-    return `<div class="srow">${icon('bell', 'c-muted')}<span>Notifications</span><span class="f-val muted">${standalone ? 'Needs iOS 16.4 or later' : 'Install the app first'}</span></div>`;
+    return `<div class="srow">${icon('bell', 'c-muted')}<span>Notifications</span><span class="f-val muted">${ANDROID ? 'Not available here' : standalone ? 'Needs iOS 16.4 or later' : 'Install the app first'}</span></div>`;
   }
   const p = Notification.permission;
   if (p === 'granted') return `<div class="srow">${icon('bell', 'c-today')}<span>Notifications and app badge</span><span class="f-val muted">On</span></div>`;
@@ -1766,7 +1769,8 @@ async function viewPhoto(id, onDelete) {
     else if (b.dataset.v === 'share') {
       const blob = await (await fetch(url)).blob();
       const file = new File([blob], `photo-${store.today()}.jpg`, { type: 'image/jpeg' });
-      if (navigator.canShare?.({ files: [file] })) navigator.share({ files: [file] }).catch(() => {});
+      if (BRIDGE) shareFile(blob, file.name, 'image/jpeg');
+      else if (navigator.canShare?.({ files: [file] })) navigator.share({ files: [file] }).catch(() => {});
       else { const a = document.createElement('a'); a.href = url; a.download = file.name; a.click(); }
     } else if (b.dataset.v === 'del') {
       // Close the photo first: the question sheet would open behind it.
@@ -1927,7 +1931,21 @@ function destinationLabel(f) {
 // Voice dictation into a text field (Chrome on Android, Safari on iPhone). Speaking adds to
 // what is already there; tap again to stop. It needs the internet on most phones: without
 // it, the microphone on the keyboard (Gboard, with offline speech downloaded) still works.
-const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+// In the Android app (APK) the page runs inside the app, which offers speech, saving and
+// sharing through window.AndroidBridge. This makes its speech look like the browser's.
+class BridgeSpeech {
+  start() {
+    window.__speech = (kind, text) => {
+      if (kind === 'partial' || kind === 'final') this.onresult?.({ results: [[{ transcript: text }]] });
+      else if (kind === 'error') this.onerror?.({ error: text });
+      else if (kind === 'end') { window.__speech = null; this.onend?.(); }
+    };
+    BRIDGE.startSpeech(this.lang || '');
+  }
+  stop() { BRIDGE.stopSpeech(); }
+  abort() { BRIDGE.stopSpeech(); }
+}
+const SpeechRec = (BRIDGE?.speechAvailable?.() ? BridgeSpeech : null) || window.SpeechRecognition || window.webkitSpeechRecognition;
 let dictation = null;
 function dictate(field, btn) {
   if (dictation) { dictation.stop(); return; }
@@ -2154,7 +2172,13 @@ function trashItem(kind, id) {
 // Hand a file to the iPhone share sheet (Save to Files, Calendar, ...), or download it.
 // Returns false if the person cancelled.
 async function shareFile(text, name, type, { save = false } = {}) {
-  const blob = new Blob([text], { type });
+  const blob = text instanceof Blob ? text : new Blob([text], { type });
+  if (BRIDGE) {
+    const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = no; r.readAsDataURL(blob); });
+    if (save) return BRIDGE.saveFile(name, type, b64);
+    BRIDGE.shareFile(name, type, b64);
+    return true;
+  }
   if (!save) try {
     const file = new File([blob], name, { type });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -2602,6 +2626,11 @@ document.addEventListener('keydown', (e) => {
 
 main.addEventListener('change', (e) => {
   if (e.target.matches('.crew-name')) store.updateCrew(e.target.dataset.id, { name: e.target.value });
+  if (e.target.matches('.pc-auto')) {
+    store.setSetting('portChecklists', e.target.checked);
+    store.data.portLog.forEach((x) => store.syncPortCall(x.id));
+    toast(e.target.checked ? 'Port calls add their checklists again' : 'Port calls no longer add checklists');
+  }
   if (e.target.matches('.crew-moor')) store.updateCrew(e.target.dataset.id, { mooring: e.target.checked });
   if (e.target.matches('.crew-st')) store.updateCrew(e.target.dataset.id, { stations: e.target.checked });
   if (e.target.dataset.act === 'importJobs' && e.target.files[0]) {
@@ -2652,7 +2681,7 @@ applyTheme();
 render();
 navigator.storage?.persist?.().catch(() => {});
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !BRIDGE) {
   navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('Offline mode unavailable', e));
 }
 

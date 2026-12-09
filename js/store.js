@@ -136,6 +136,13 @@ export class Store {
       this.data.settings.crewNamed = true;
       this.save();
     }
+    if (!this.data.settings.portChecklistsOffApplied) {
+      // Port calls stopped adding checklist to-dos by themselves: take away the ones
+      // already added that haven't been started.
+      this.data.settings.portChecklistsOffApplied = true;
+      if (!this.data.settings.portChecklists) this.batch(() => this.data.portLog.forEach((e) => this.syncPortCall(e.id)));
+      this.save();
+    }
     if (!this.data.settings.backdatedCleaned && this.data.portLog.length) this.dropBackdatedPortTodos();
     else this.data.settings.backdatedCleaned = true;
     if (!this.data.settings.capsApplied) {
@@ -567,11 +574,13 @@ export class Store {
     }
     // Checklists no longer added to port calls.
     for (const key of Object.keys(ids)) if (!specs.some((sp) => sp.key === key)) specs.push({ key, date: null });
+    // Turned off in Checklists: no checklist to-dos for port calls (untouched ones go).
+    const off = !this.data.settings.portChecklists;
     let changed = false;
     this.batch(() => {
       for (const sp of specs) {
         const t = ids[sp.key] && this.task(ids[sp.key]);
-        if (removing || !isDate(sp.date) || !port) {
+        if (removing || off || !isDate(sp.date) || !port) {
           if (t && t.status === 'open' && !t.trashed && !t.checklist.some((c) => c.done)) this.trashTask(t.id);
           if (ids[sp.key]) { delete ids[sp.key]; changed = true; }
           continue;

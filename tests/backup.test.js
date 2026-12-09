@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Store } from '../js/store.js';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
-const make = () => new Store(memory(), () => new Date(2026, 11, 9, 12, 0));
+const make = () => { const s = new Store(memory(), () => new Date(2026, 11, 9, 12, 0)); s.data.settings.portChecklists = true; return s; };
 
 test('a backup of some parts carries only those, and restoring keeps the rest', () => {
   const mine = make();

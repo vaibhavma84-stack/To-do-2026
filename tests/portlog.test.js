@@ -6,7 +6,7 @@ import { normalize } from '../js/store.js';
 import * as V from '../js/views.js';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
-const make = () => new Store(memory(), () => new Date(2026, 11, 8));
+const make = () => { const s = new Store(memory(), () => new Date(2026, 11, 8)); s.data.settings.portChecklists = true; return s; };
 
 test('log entries are saved with all their details', () => {
   const s = make();
@@ -183,10 +183,29 @@ test('checklist to-dos made earlier for back-dated port calls are cleared once',
       { id: 't3', title: 'Arrival Le Havre', when: '2026-12-09', checklist: [], createdAt: at },
     ],
     portLog: [{ id: 'p1', port: 'Antwerp', arrival: '2026-11-20', todoIds: { arrival: 't1' } }, { id: 'p2', port: 'Rotterdam', arrival: '2026-11-20', todoIds: { arrival: 't2' } }, { id: 'p3', port: 'Le Havre', arrival: '2026-12-09', todoIds: { arrival: 't3' } }],
-    settings: { templatesSeeded: true, capsApplied: true },
+    settings: { templatesSeeded: true, capsApplied: true, portChecklists: true },
   }));
   const s = new Store(storage, () => new Date(2026, 11, 8, 12));
   assert.equal(s.task('t1').trashed, true);
   assert.equal(s.task('t2').trashed, false, 'started ones stay');
   assert.equal(s.task('t3').trashed, false, 'future ones stay');
+});
+
+test('with port call checklists off (the default), none are added and untouched ones go', () => {
+  const storage = memory();
+  storage.setItem('todo2026.v1', JSON.stringify({
+    tasks: [
+      { id: 't1', title: 'Arrival Antwerp', when: '2026-12-20', checklist: [{ id: 'c', title: 'x', done: false }] },
+      { id: 't2', title: 'Departure Antwerp', when: '2026-12-21', checklist: [{ id: 'c', title: 'x', done: true }] },
+    ],
+    portLog: [{ id: 'p1', port: 'Antwerp', arrival: '2026-12-20', departure: '2026-12-21', todoIds: { arrival: 't1', departure: 't2' } }],
+    settings: { templatesSeeded: true, capsApplied: true },
+  }));
+  const s = new Store(storage, () => new Date(2026, 11, 8, 12));
+  assert.equal(s.task('t1').trashed, true);
+  assert.equal(s.task('t2').trashed, false, 'started ones stay');
+  const e = s.addLog({ port: 'Ghent', arrival: '2026-12-28', departure: '2026-12-29' });
+  s.syncPortCall(e.id);
+  assert.deepEqual(s.logEntry(e.id).todoIds, {});
+  assert.equal(s.data.tasks.filter((t) => !t.trashed && /Ghent/.test(t.title)).length, 0);
 });

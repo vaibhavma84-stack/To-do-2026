@@ -24,6 +24,18 @@ websites you haven't visited in a while, but not for apps added to the Home Scre
 For the Statement of Facts, use Google Lens on the sheet (Text → Select all → Copy) and paste
 it in.
 
+## Android app (APK)
+
+GitHub builds an Android app with the whole app inside it, so it installs and runs with no
+internet: https://github.com/vaibhavma84-stack/To-do-2026/releases/download/android/todo-2026.apk
+
+Open it on the phone and allow installing from this source when asked. It has its own data,
+separate from Chrome: restore a backup into it. Dictation uses Android's own speech
+recognition (works offline once offline speech is downloaded); **Save on this phone** puts
+backups in Downloads. A newer APK from the same link installs over the old one and keeps the
+data. The `android/` folder holds the app; its signing key is kept there so each build can
+update the last one.
+
 ## Moving from iPhone to Android
 
 On the iPhone: Settings → **Export a backup file**, and send the file to yourself (email,
@@ -122,7 +134,8 @@ Each port call has:
 For a port you've logged before, **Copy from last visit** fills in the set-up, and last
 time's observed density becomes this visit's pre-arrival figure.
 
-With an arrival date, the **Arrival** checklist is added to your to-dos for that day as
+Port calls add no checklist to-dos unless you turn it on: Checklists → **Add to port calls by
+themselves**. When it's on: with an arrival date, the **Arrival** checklist is added to your to-dos for that day as
 one to-do, such as "Arrival Immingham" (it uses a checklist named for the port, like
 "Arrival Immingham", if you have one). The same goes for the **Departure** checklist on the
 departure date. Changing a date moves the to-do; clearing it or deleting the port call

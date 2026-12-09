@@ -7,6 +7,7 @@ const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ??
 
 test('the morning briefing sorts what needs saying', () => {
   const s = new Store(memory(), () => new Date(2026, 11, 8, 7, 0));
+  s.data.settings.portChecklists = true;
   const late = s.addTask({ title: 'GRB report', deadline: '2026-12-05' });
   const due = s.addTask({ title: 'Cargo plan', when: '2026-12-08', deadline: '2026-12-08' });
   const rem = s.addTask({ title: 'Call agent', when: '2026-12-08', reminder: '09:30' });
