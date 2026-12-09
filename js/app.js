@@ -97,7 +97,28 @@ function parseHash() {
   const [view, id] = location.hash.replace(/^#\/?/, '').split('/');
   return { view: view || 'home', id };
 }
-function go(h) { location.hash = h ? '#/' + h : '#/'; }
+// Android: the Back button (or gesture) closes an open sheet instead of leaving the page.
+const ANDROID = /Android/i.test(navigator.userAgent);
+const PHONE = ANDROID ? 'phone' : 'iPhone';
+let backPending = false;
+let hashAfterBack = null;
+function go(h) {
+  const hash = h ? '#/' + h : '#/';
+  if (backPending) { hashAfterBack = hash; return; }
+  location.hash = hash;
+}
+window.addEventListener('popstate', () => {
+  if (!ANDROID) return;
+  if (backPending) {
+    backPending = false;
+    if (hashAfterBack) { const h = hashAfterBack; hashAfterBack = null; location.hash = h; }
+    return;
+  }
+  if (stack.length) stack.slice().reverse().forEach((s) => s.close(true));
+});
+// Chrome on Android offers its own install prompt; keep it for the Install button.
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; if (S.route.view === 'home') render(); });
 
 // ---------- toast ----------
 
@@ -140,17 +161,21 @@ function openSheet({ html, mount, cls = '', onClose }) {
       this.el = n;
       mount && mount(n, sheet);
     },
-    close() {
+    close(fromBack = false) {
       if (sheet.closed) return;
       sheet.closed = true;
       document.activeElement?.blur?.();
       wrap.classList.remove('open');
       stack.splice(stack.indexOf(sheet), 1);
-      if (!stack.length) document.body.classList.remove('sheet-open');
+      if (!stack.length) {
+        document.body.classList.remove('sheet-open');
+        if (ANDROID && !fromBack && history.state?.sheet) { backPending = true; history.back(); }
+      }
       setTimeout(() => wrap.remove(), 280);
       onClose && onClose();
     },
   };
+  if (ANDROID && !stack.length && !history.state?.sheet) history.pushState({ sheet: true }, '');
   stack.push(sheet);
   document.body.classList.add('sheet-open');
   sheet.el.innerHTML = html;
@@ -408,7 +433,7 @@ function pickReminder(value, onPick) {
       <div class="time-grid">${presets.map((p) => `<button type="button" class="chip ${p === value ? 'on' : ''}" data-t="${p}">${D.timeLabel(p)}</button>`).join('')}</div>
       <div class="repeat-custom"><span>Time</span><input type="time" class="time-in" value="${value || '09:00'}"><button type="button" class="text-btn strong" data-set="1">Set</button></div>
       ${value ? `<div class="pick-list"><button type="button" class="pick-item" data-clear="1">${icon('circleX', 'c-muted')}<span>Remove Reminder</span></button></div>` : ''}
-      <p class="hint pad">The reminder goes off on the to-do’s When date. iPhone only lets a web app alert you while it is open. To be alerted when it’s closed, use <b>Add to Calendar</b> in the to-do’s ••• menu, or Settings → Send to Apple Calendar.</p>`,
+      <p class="hint pad">The reminder goes off on the to-do’s When date. ${ANDROID ? 'A web app can alert you only while it is open.' : 'iPhone only lets a web app alert you while it is open.'} To be alerted when it’s closed, use <b>Add to Calendar</b> in the to-do’s ••• menu, or Settings → Send to ${ANDROID ? 'your calendar' : 'Apple Calendar'}.</p>`,
     mount: (el, sh) => el.addEventListener('click', (e) => {
       if (e.target.closest('[data-x]')) return sh.close();
       const p = e.target.closest('[data-t]');
@@ -590,6 +615,11 @@ function homeView() {
 function installHint() {
   const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   if (standalone || data().settings.installHintDismissed) return '';
+  if (ANDROID) {
+    return `<div class="install"><div>${icon('download')}</div><div><b>Install on your phone</b><br>${installPrompt
+      ? `Add it to your home screen: it then opens full screen and works offline.<br><button type="button" class="text-btn strong" data-act="installApp">Install app</button>`
+      : 'In Chrome, tap the ⋮ menu, then <b>Install app</b> (or <b>Add to Home screen</b>). It then opens full screen and works offline.'}</div><button type="button" class="icon-btn" data-act="dismissInstall" aria-label="Dismiss">${icon('x')}</button></div>`;
+  }
   return `<div class="install"><div>${icon('share')}</div><div><b>Install on your iPhone</b><br>In Safari, tap the Share button, then <b>Add to Home Screen</b>. It then opens full screen and works offline.</div><button type="button" class="icon-btn" data-act="dismissInstall" aria-label="Dismiss">${icon('x')}</button></div>`;
 }
 
@@ -1111,7 +1141,9 @@ function openSOFAdd(lid) {
   openSheet({
     cls: 'editor',
     html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">Statement of Facts</span><button type="button" class="text-btn strong" data-x="add">Add</button></div>
-      <p class="hint">Tap the box, then tap <b>Scan Text</b> (or touch and hold the box and choose Scan Text) and point the camera at the Statement of Facts. Or type one line per event, e.g. “0642 Pilot on board”. A date on its own line applies to the lines after it.</p>
+      <p class="hint">${ANDROID
+        ? 'Open <b>Google Lens</b> (or the camera) on the Statement of Facts, tap <b>Text</b>, then <b>Select all</b> and <b>Copy</b>, and paste it into the box. If your keyboard has a <b>Scan text</b> button, you can use that instead.'
+        : 'Tap the box, then tap <b>Scan Text</b> (or touch and hold the box and choose Scan Text) and point the camera at the Statement of Facts.'} Or type one line per event, e.g. “0642 Pilot on board”. A date on its own line applies to the lines after it.</p>
       <textarea class="in-field sof-in" rows="8" placeholder="08/12/2026&#10;0600 EOSP&#10;0642 Pilot on board&#10;0730 All fast" data-nocaps="1"></textarea>
       <h2 class="section">Entries found</h2>
       <div class="card sof sof-prev"><div class="srow muted">Nothing yet.</div></div>`,
@@ -1522,9 +1554,9 @@ function settingsView() {
     <h2 class="section">Reminders</h2>
     <div class="card">
       ${notificationRow()}
-      <button type="button" class="srow" data-act="calendarAll">${icon('calendar', 'c-upcoming')}<span>Send reminders &amp; deadlines to Apple Calendar</span>${icon('chevron', 'chev')}</button>
+      <button type="button" class="srow" data-act="calendarAll">${icon('calendar', 'c-upcoming')}<span>Send reminders &amp; deadlines to ${ANDROID ? 'your calendar' : 'Apple Calendar'}</span>${icon('chevron', 'chev')}</button>
     </div>
-    <p class="hint">iPhone lets a web app show notifications only while it is open. Apple Calendar alerts you any time, so send your reminders there too. Each reminder becomes an event with an alert, and each deadline an all-day event with alerts at 9 am the day before and on the day. Send them again after you change dates. Calendar adds a new copy rather than updating the old one, so delete the old copy in Calendar.</p>
+    <p class="hint">${ANDROID ? 'A web app can show notifications only while it is open. Your calendar' : 'iPhone lets a web app show notifications only while it is open. Apple Calendar'} alerts you any time, so send your reminders there too. Each reminder becomes an event with an alert, and each deadline an all-day event with alerts at 9 am the day before and on the day. Send them again after you change dates. Calendar adds a new copy rather than updating the old one, so delete the old copy in Calendar.</p>
     <h2 class="section">Always capitalise</h2>
     <div class="card">
       ${d.settings.capsWords.map((w, i) => {
@@ -1544,9 +1576,9 @@ function settingsView() {
     <h2 class="section">Backup</h2>
     <div class="card">
       <button type="button" class="srow" data-act="export">${icon('download', 'c-muted')}<span>Export a backup file</span></button>
-      <label class="srow">${icon('upload', 'c-muted')}<span>Restore from a backup file</span><input type="file" accept="application/json,.json" data-act="import" hidden></label>
+      <label class="srow">${icon('upload', 'c-muted')}<span>Restore from a backup file</span><input type="file" data-act="import" hidden></label>
     </div>
-    <p class="hint">Everything is stored only on this iPhone. Export a backup now and then, and save it to Files or iCloud Drive.</p>
+    <p class="hint">Everything is stored only on this ${PHONE}. Export a backup now and then, and save it to ${ANDROID ? 'Google Drive or Files' : 'Files or iCloud Drive'}.</p>
     <h2 class="section">Data</h2>
     <div class="card"><button type="button" class="srow danger" data-act="eraseAll">${icon('trash')}<span>Erase all data</span></button></div>
     <p class="hint">${plural(d.tasks.length, 'to-do')} · ${plural(d.projects.length, 'project')} · ${plural(d.areas.length, 'area')}<br>To-do 2026 · version 1.2 (8 Dec 2026)</p>`;
@@ -1559,7 +1591,7 @@ function notificationRow() {
   }
   const p = Notification.permission;
   if (p === 'granted') return `<div class="srow">${icon('bell', 'c-today')}<span>Notifications and app badge</span><span class="f-val muted">On</span></div>`;
-  if (p === 'denied') return `<div class="srow">${icon('bell', 'c-muted')}<span>Notifications</span><span class="f-val muted">Off in iPhone Settings</span></div>`;
+  if (p === 'denied') return `<div class="srow">${icon('bell', 'c-muted')}<span>Notifications</span><span class="f-val muted">Off in ${PHONE} Settings</span></div>`;
   return `<button type="button" class="srow" data-act="allowNotifications">${icon('bell', 'c-today')}<span>Allow notifications and app badge</span>${icon('chevron', 'chev')}</button>`;
 }
 
@@ -2290,6 +2322,7 @@ const actions = {
   trashItem: (b) => trashItem(b.dataset.kind, b.dataset.id),
   emptyTrash: () => confirmSheet('Delete everything in the Trash for good?', 'Empty Trash', () => store.emptyTrash()),
   dismissInstall: () => store.setSetting('installHintDismissed', true),
+  installApp: async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; render(); },
   theme: (b) => { store.setSetting('theme', b.dataset.v); applyTheme(); },
   export: () => exportBackup(),
   calendarAll: () => sendToCalendar(data().tasks),

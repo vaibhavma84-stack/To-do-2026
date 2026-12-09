@@ -13,6 +13,24 @@ phone. There is no account, no server, and nothing is uploaded.
 Use it from the Home Screen icon rather than a Safari tab. iOS can clear data for
 websites you haven't visited in a while, but not for apps added to the Home Screen.
 
+## Install on Android
+
+1. Open the app's web address in **Chrome**.
+2. Tap **Install app** on the banner, or the **⋮** menu, then **Install app** (or **Add to
+   Home screen**).
+3. Open it from the app icon. It runs full screen and works offline. The Back button closes
+   an open sheet before it leaves the page.
+
+For the Statement of Facts, use Google Lens on the sheet (Text → Select all → Copy) and paste
+it in.
+
+## Moving from iPhone to Android
+
+On the iPhone: Settings → **Export a backup file**, and send the file to yourself (email,
+WhatsApp, Google Drive). On Android: install the app, then Settings → **Restore from a backup
+file** and pick it. To-dos, port calls, SOFs, documents and photos, crew and work hours all
+come across. Each phone keeps its own copy after that; they don't sync.
+
 ## How it's organised
 
 | List | Shows |
