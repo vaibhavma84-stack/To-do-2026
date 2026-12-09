@@ -209,3 +209,18 @@ test('with port call checklists off (the default), none are added and untouched 
   assert.deepEqual(s.logEntry(e.id).todoIds, {});
   assert.equal(s.data.tasks.filter((t) => !t.trashed && /Ghent/.test(t.title)).length, 0);
 });
+
+test('search finds Statement of Facts entries and documents, by phrase or every word', () => {
+  const s = make();
+  const a = s.addLog({ port: 'Immingham', arrival: '2026-12-07' });
+  const b = s.addLog({ port: 'Antwerp', arrival: '2026-11-20' });
+  s.addSOF(a.id, [{ time: '06:42', text: 'Pilot boarding delayed due weather' }, { time: '07:30', text: 'All fast' }]);
+  s.addSOF(b.id, [{ date: '2026-11-20', time: '10:00', text: 'Pilot on board' }]);
+  s.saveDoc(a.id, { type: 'lop', subject: 'Slow discharge rate' });
+  let r = V.search(s.data, 'pilot delay');
+  assert.deepEqual(r.sof.map((x) => [x.port, x.time]), [['Immingham', '06:42']]);
+  r = V.search(s.data, 'pilot');
+  assert.deepEqual(r.sof.map((x) => x.port), ['Immingham', 'Antwerp'], 'newest first');
+  assert.equal(V.search(s.data, 'lop').docs.length, 1);
+  assert.equal(V.search(s.data, 'protest discharge').docs[0].subject, 'Slow discharge rate');
+});

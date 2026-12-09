@@ -2076,7 +2076,7 @@ function openSearch() {
   const viewMatches = (q) => Object.keys(VIEWS).filter((v) => VIEWS[v].title.toLowerCase().startsWith(q));
   openSheet({
     cls: 'search',
-    html: `<div class="search-bar">${icon('search')}<input type="search" placeholder="Quick Find" enterkeyhint="search" autocomplete="off"><button type="button" class="text-btn" data-x="1">Cancel</button></div><div class="search-results"><p class="hint pad">Search to-dos, notes, checklists, tags, projects and areas.</p></div>`,
+    html: `<div class="search-bar">${icon('search')}<input type="search" placeholder="Quick Find" enterkeyhint="search" autocomplete="off"><button type="button" class="text-btn" data-x="1">Cancel</button></div><div class="search-results"><p class="hint pad">Search to-dos, notes, checklists, tags, projects, port calls, Statement of Facts entries and documents.</p></div>`,
     mount: (el, sh) => {
       const input = el.querySelector('input');
       const out = el.querySelector('.search-results');
@@ -2090,6 +2090,16 @@ function openSearch() {
         h += r.areas.map((a) => `<button type="button" class="srow" data-r-go="area/${a.id}">${icon('area', 'c-area')}<span>${esc(a.title)}</span></button>`).join('');
         h += r.projects.map((p) => `<button type="button" class="srow" data-r-go="project/${p.id}">${ring(p)}<span>${esc(p.title) || 'New Project'}</span></button>`).join('');
         h += r.log.map((x) => `<button type="button" class="srow" data-r-log="${x.id}">${icon('anchor', 'c-portlog')}<span>${esc(x.port) || 'Port call'}${x.arrival ? ` · ${esc(D.shortDate(x.arrival, store.today()))}` : ''}</span></button>`).join('');
+        const today = store.today();
+        if (r.docs.length) {
+          h += `<h2 class="section sr-head">Documents · ${r.docs.length}</h2>`;
+          h += r.docs.map((x) => `<button type="button" class="srow" data-r-log="${x.callId}">${icon('notes', x.type === 'lop' ? 'red' : 'c-portlog')}<span>${esc(DOC_TYPES[x.type] || 'Document')}${x.subject ? `: ${esc(x.subject)}` : ''}<br><span class="muted small">${esc([x.port, x.date && D.shortDate(x.date, today)].filter(Boolean).join(' · '))}</span></span></button>`).join('');
+        }
+        if (r.sof.length) {
+          h += `<h2 class="section sr-head">Statement of Facts · ${plural(r.sof.length, 'entry', 'entries')}${new Set(r.sof.map((x) => x.callId)).size > 1 ? ` in ${new Set(r.sof.map((x) => x.callId)).size} port calls` : ''}</h2>`;
+          h += r.sof.map((x) => `<button type="button" class="srow" data-r-log="${x.callId}">${icon('anchor', 'c-portlog')}<span>${esc(x.text)}<br><span class="muted small">${esc([x.port, x.date && D.shortDate(x.date, today), x.time].filter(Boolean).join(' · '))}</span></span></button>`).join('');
+        }
+        if (r.tasks.length && (r.sof.length || r.docs.length)) h += '<h2 class="section sr-head">To-dos</h2>';
         h += r.tasks.map((t) => `<div class="sr-task" data-r-task="${t.id}">${taskRow(t).replace(/data-task="[^"]*"/, '').replace(/data-check="[^"]*"/, 'tabindex="-1"')}</div>`).join('');
         out.innerHTML = h || '<p class="hint pad">No results.</p>';
       });

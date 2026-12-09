@@ -163,6 +163,13 @@ subject (such as "Slow discharge rate"). **Letters of Protest** at the top of th
 shows how many were issued, by subject and by port, for this year or any year, and can
 export the list.
 
+### Searching SOFs and documents
+
+**Quick Find** also searches every Statement of Facts entry and every document (type, subject
+and notes) across all port calls, newest first, with the count: "pilot" lists each pilot
+entry with its port, date and time. Several words find entries with all of them, so "pilot
+delay" finds "Pilot boarding delayed". Tap one to open its port call.
+
 ### Crew and Work & Rest Hours
 
 **Crew** lists the people whose hours are kept: Chief Officer, Cadet, Bosun, 3 ABs and 2 OS.

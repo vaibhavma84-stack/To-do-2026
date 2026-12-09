@@ -4,6 +4,7 @@
 import { isDate, addDays, fmt } from './dates.js';
 import { expandQuery } from './text.js';
 import { searchLog } from './portlog.js';
+import { DOC_TYPES } from './sof.js';
 
 const byOrder = (a, b) => (a.order || 0) - (b.order || 0);
 export const sortTasks = (list) => list.slice().sort(byOrder);
@@ -181,11 +182,26 @@ export function sidebarProjects(d) {
 
 export function search(d, query) {
   const q = query.trim().toLowerCase();
-  if (!q) return { tasks: [], projects: [], areas: [], log: [] };
+  if (!q) return { tasks: [], projects: [], areas: [], log: [], sof: [], docs: [] };
   // Short forms and what they stand for match each other (BWRB = ballast water record book).
   const qs = expandQuery(q, d.settings && d.settings.capsMeanings);
   const has = (s) => { const t = (s || '').toLowerCase(); return qs.some((x) => t.includes(x)); };
+  // Statement of Facts entries and documents: the whole phrase, or every word of it
+  // ("pilot delay" finds "Pilot boarding delayed"), newest first.
+  const words = q.split(/\s+/).filter(Boolean);
+  const hasAll = (s) => { const t = (s || '').toLowerCase(); return has(t) || (words.length > 1 && words.every((w) => expandQuery(w, d.settings && d.settings.capsMeanings).some((x) => t.includes(x)))); };
+  const sof = [];
+  const docs = [];
+  for (const e of d.portLog || []) {
+    for (const x of e.sof || []) if (hasAll(x.text)) sof.push({ ...x, date: x.date || e.arrival, callId: e.id, port: e.port });
+    for (const doc of e.docs || []) {
+      if (hasAll([DOC_TYPES[doc.type], doc.type === 'lop' ? 'LOP' : '', doc.subject, doc.notes].join(' '))) docs.push({ ...doc, date: doc.date || e.arrival, callId: e.id, port: e.port });
+    }
+  }
+  const newest = (a, b) => `${b.date || ''}${b.time || ''}`.localeCompare(`${a.date || ''}${a.time || ''}`);
   return {
+    sof: sof.sort(newest).slice(0, 100),
+    docs: docs.sort(newest).slice(0, 50),
     log: searchLog(d.portLog || [], qs).slice(0, 20),
     areas: d.areas.filter((a) => has(a.title)),
     projects: d.projects.filter((p) => !p.trashed && (has(p.title) || has(p.notes))),
