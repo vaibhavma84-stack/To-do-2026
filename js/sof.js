@@ -126,3 +126,24 @@ export function stationOps(sof, fallbackDate = null, port = '') {
   }
   return out.map((o) => ({ start: fromMin(o.from), end: fromMin(o.to), title: port ? `${o.title} (${port})` : o.title }));
 }
+
+// Mooring and unmooring, for all deck crew: from "tug made fast" to "all fast" (berthing),
+// or on sailing to "all lines let go" / "last line" / "cast off" (within 6 hours). A tug
+// made fast with neither after it counts as one hour. Same shape and rounding as stationOps.
+const TUG = /\btugs?\b[^.]*?\b(made fast|fast|secured|connected)\b|\bfirst tug\b/i;
+const MOOR_END = /\b(all fast|made fast alongside|all lines fast|all lines (?:let go|cast off|released)|last line(?: let go| ashore| on board| in)?|cast off|unberthed|let go all)\b/i;
+export function mooringOps(sof, fallbackDate = null, port = '') {
+  const list = sortSOF((sof || []).map((x) => ({ ...x, date: x.date || fallbackDate }))).filter((x) => x.date && x.time)
+    .map((x) => ({ ...x, at: toMin(x.date, x.time) }));
+  const ops = [];
+  let until = -Infinity;
+  for (const x of list) {
+    if (x.at < until || !TUG.test(x.text) || /\b(let go|cast off|released|away)\b/i.test(x.text)) continue;
+    const end = list.find((y) => y !== x && y.at >= x.at && y.at - x.at <= 360 && MOOR_END.test(y.text) && !TUG.test(y.text));
+    const to = end ? end.at : x.at + 60;
+    until = to;
+    const from = Math.floor(x.at / 30) * 30;
+    ops.push({ start: fromMin(from), end: fromMin(Math.max(Math.ceil(to / 30) * 30, from + 30)), title: `Mooring stations${port ? ` (${port})` : ''}` });
+  }
+  return ops;
+}

@@ -62,3 +62,16 @@ test('Chief Officer work periods add to the day and fold in when the day is chan
   assert.deepEqual(slotRanges(s.crewDay('co', '2026-12-09').slots), [[0, 120], [300, 330]]);
   assert.deepEqual(slotRanges(s.crewDay('co', '2026-12-08').slots), [[1320, 1440]]);
 });
+
+test('all deck crew work from tug made fast to all fast', () => {
+  const s = make();
+  const e = s.addLog({ port: 'Immingham', arrival: '2026-12-07', departure: '2026-12-08' });
+  s.addSOF(e.id, parseSOF('0642 Pilot on board\n0705 Tug made fast fwd\n0710 Aft tug made fast\n0748 All fast\n0800 Pilot away\n08/12/2026\n2210 Tug made fast\n2225 All lines let go', '2026-12-07'));
+  const r = (id, day) => slotRanges(s.crewDay(id, day).slots);
+  for (const id of ['cadet', 'ab1', 'ab2', 'ab3']) assert.deepEqual(r(id, '2026-12-07'), [[420, 480]], id);
+  assert.deepEqual(r('ab1', '2026-12-08'), [[1320, 1350]]);
+  assert.deepEqual(r('bosun', '2026-12-07'), [[390, 480]]); // pilot 06:30–08:00 covers it
+  assert.deepEqual(r('co', '2026-12-07'), []);
+  s.updateCrew('cadet', { mooring: false });
+  assert.deepEqual(r('cadet', '2026-12-07'), []);
+});

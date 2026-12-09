@@ -136,15 +136,17 @@ export the list.
 
 **Crew** lists the people whose hours are kept: Chief Officer, Cadet, Bosun, 3 ABs and 2 OS.
 Tap a person to enter their name and their usual working hours **at sea** and **in port**,
-by tapping 30-minute boxes. Bosun, OS 1 and OS 2 are marked for **mooring and anchor
-stations** (change this per person).
+by tapping 30-minute boxes. All deck crew (Cadet, Bosun, ABs, OS) are marked for **mooring
+stations**, and Bosun, OS 1 and OS 2 for **pilot and anchor stations** (change these per
+person).
 
 **Work & Rest Hours** keeps a daily record for everyone. Each day is filled in by itself:
 - the usual in-port hours on any day from a port call's arrival to its departure, and the
   usual at-sea hours on other days;
-- for those marked for stations, the times from each Statement of Facts: **pilot on board to
-  pilot away**, and **anchoring** (let go anchor to brought up, heaving to anchor aweigh),
-  rounded out to whole half hours;
+- the times from each Statement of Facts, rounded out to whole half hours: for mooring
+  stations, **tug made fast to all fast** (on sailing, to all lines let go); for pilot and
+  anchor stations, **pilot on board to pilot away** and **anchoring** (let go anchor to
+  brought up, heaving to anchor aweigh);
 - for the Chief Officer, **Start work / Stop work** too.
 
 Tap a day to change its boxes; **Reset** goes back to the usual hours. Each day is checked

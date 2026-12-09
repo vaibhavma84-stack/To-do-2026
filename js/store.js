@@ -3,7 +3,7 @@
 import { todayStr, nextRepeat, isDate, addDays, diffDays } from './dates.js';
 import { fixCaps, cleanWord, DEFAULT_CAPS, DEFAULT_MEANINGS } from './text.js';
 import { BUILT_IN_TEMPLATES, BUILT_IN_REV, BUILT_IN_ADDED, matchTemplate } from './templates.js';
-import { stationOps } from './sof.js';
+import { stationOps, mooringOps } from './sof.js';
 import { workInDay } from './rest.js';
 
 export const STORAGE_KEY = 'todo2026.v1';
@@ -26,6 +26,8 @@ export const emptyData = () => ({
 export const CREW_ROLES = [['co', 'Chief Officer'], ['cadet', 'Cadet'], ['bosun', 'Bosun'], ['ab1', 'AB'], ['ab2', 'AB'], ['ab3', 'AB'], ['os1', 'OS'], ['os2', 'OS']];
 // Those who go to mooring and anchor stations (can be changed per person).
 const STATION_ROLES = ['bosun', 'os1', 'os2'];
+// All deck crew: shown working from tug made fast to all fast.
+const DECK_ROLES = ['cadet', 'bosun', 'ab1', 'ab2', 'ab3', 'os1', 'os2'];
 
 const taskDefaults = () => ({
   title: '', notes: '', checklist: [], tags: [], when: null, evening: false, deadline: null,
@@ -69,7 +71,7 @@ export function normalize(d) {
   out.projects = out.projects.filter((p) => p && p.id).map((p) => ({ ...projectDefaults(), ...p }));
   out.areas = out.areas.filter((a) => a && a.id);
   out.tags = [...new Set(out.tags.filter((t) => typeof t === 'string'))];
-  out.crew = CREW_ROLES.map(([id, role]) => ({ id, name: '', sea: '', port: '', stations: STATION_ROLES.includes(id), ...((Array.isArray(d.crew) && d.crew.find((c) => c && c.id === id)) || {}), role }));
+  out.crew = CREW_ROLES.map(([id, role]) => ({ id, name: '', sea: '', port: '', stations: STATION_ROLES.includes(id), mooring: DECK_ROLES.includes(id), ...((Array.isArray(d.crew) && d.crew.find((c) => c && c.id === id)) || {}), role }));
   out.crewDays = d.crewDays && typeof d.crewDays === 'object' && !Array.isArray(d.crewDays) ? d.crewDays : {};
   out.settings = { ...base.settings, ...(d.settings || {}) };
   if (!Array.isArray(out.settings.capsWords)) out.settings.capsWords = [...DEFAULT_CAPS];
@@ -698,12 +700,16 @@ export class Store {
     return this.data.portLog.find((e) => e.arrival && e.arrival <= day && day <= (e.departure || (e.arrival > this.today() ? e.arrival : this.today()))) || null;
   }
 
-  stationOpsOn(day) {
+  stationOpsOn(day, kind = 'ops') {
     const next = addDays(day, 1);
     if (!this.opsCache || this.opsCache.data !== this.data || this.opsCache.v !== this.saves) {
-      this.opsCache = { data: this.data, v: this.saves, ops: this.data.portLog.flatMap((e) => stationOps(e.sof, e.arrival, e.port)) };
+      this.opsCache = {
+        data: this.data, v: this.saves,
+        ops: this.data.portLog.flatMap((e) => stationOps(e.sof, e.arrival, e.port)),
+        mooring: this.data.portLog.flatMap((e) => mooringOps(e.sof, e.arrival, e.port)),
+      };
     }
-    return this.opsCache.ops.filter((o) => o.start < `${next}T00:00` && o.end > `${day}T00:00`);
+    return this.opsCache[kind].filter((o) => o.start < `${next}T00:00` && o.end > `${day}T00:00`);
   }
 
   crewDay(id, day) {
@@ -713,7 +719,7 @@ export class Store {
     const bits = (str) => Array.from({ length: 48 }, (_, i) => str?.[i] === '1');
     const slots = saved ? bits(saved) : bits(c?.[port ? 'port' : 'sea']);
     const mark = (ranges) => { for (const [a, b] of ranges) for (let i = Math.floor(a / 30); i < Math.ceil(b / 30); i++) slots[i] = true; };
-    const ops = !saved && c?.stations ? this.stationOpsOn(day) : [];
+    const ops = saved ? [] : [...(c?.mooring ? this.stationOpsOn(day, 'mooring') : []), ...(c?.stations ? this.stationOpsOn(day) : [])].sort((a, b) => a.start.localeCompare(b.start));
     mark(workInDay(ops, day));
     const now = this.clock();
     const nowStamp = `${this.today()}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;

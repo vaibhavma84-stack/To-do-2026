@@ -7,7 +7,7 @@ import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
 import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from './importer.js';
 import { readXlsx, isXlsx } from './xlsx.js';
-import { parseSOF, sortSOF, lopReport, DOC_TYPES , stationOps } from './sof.js';
+import { parseSOF, sortSOF, lopReport, DOC_TYPES, stationOps, mooringOps } from './sof.js';
 import { dayReport, reportFor, slotRanges, hm } from './rest.js';
 import { addPhoto, deletePhoto, photoURL, showPhotos, cleanUp, exportPhotos, importPhotos } from './photos.js';
 import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry, stayLabel, callState } from './portlog.js';
@@ -888,7 +888,7 @@ function restView(day) {
     h += `<button type="button" class="rrow" data-go="rest/${d}"><span class="rday">${i === 0 ? 'Today' : esc(D.shortDate(d, today))}<br><span class="muted small">${cd.port ? 'Port' : 'Sea'}${cd.edited ? ' · edited' : ''}</span></span>${dayBar(rep)}<span class="rrest ${rep.problems.length ? 'red' : ''}">${rep.problems.length ? icon('flag') : ''}${esc(hm(rep.rest))}</span></button>`;
   }
   h += `</div><div class="card"><button type="button" class="srow" data-go="crew/${who}">${icon('person', 'c-crew')}<span>Usual hours for ${esc(shortName(store.crew(who)))}</span>${icon('chevron', 'chev')}</button></div>
-    <p class="hint">Each day is filled in from the usual hours at sea or in port (set in Crew), plus mooring and anchor stations from the Statement of Facts for those marked for stations. Tap a day to change its 30-minute boxes. Hours shown are rest; each day is checked against the minimums: 10 hours of rest in the day, 77 hours in the last 7 days, rest in no more than 2 periods with one of at least 6 hours.</p>`;
+    <p class="hint">Each day is filled in from the usual hours at sea or in port (set in Crew), plus stations from the Statement of Facts: all deck crew from tug made fast to all fast, and the pilot & anchor crew from pilot on board to pilot away and while anchoring. Tap a day to change its 30-minute boxes. Hours shown are rest; each day is checked against the minimums: 10 hours of rest in the day, 77 hours in the last 7 days, rest in no more than 2 periods with one of at least 6 hours.</p>`;
   return h;
 }
 
@@ -927,7 +927,7 @@ function crewView(id) {
   for (const c of data().crew) {
     const sea = routineBits(c.sea);
     const port = routineBits(c.port);
-    h += `<button type="button" class="srow" data-go="crew/${c.id}">${icon('person', 'c-crew')}<span><b>${esc(roleLabel(c))}</b> ${c.name ? esc(c.name) : '<span class="muted">add name</span>'}<br><span class="muted small">Sea ${esc(slotsHours(sea))} · Port ${esc(slotsHours(port))}${c.stations ? ' · stations' : ''}</span></span>${icon('chevron', 'chev')}</button>`;
+    h += `<button type="button" class="srow" data-go="crew/${c.id}">${icon('person', 'c-crew')}<span><b>${esc(roleLabel(c))}</b> ${c.name ? esc(c.name) : '<span class="muted">add name</span>'}<br><span class="muted small">Sea ${esc(slotsHours(sea))} · Port ${esc(slotsHours(port))}${[c.mooring && 'mooring', c.stations && 'pilot & anchor'].filter(Boolean).map((x) => ` · ${x}`).join('')}</span></span>${icon('chevron', 'chev')}</button>`;
   }
   return h + '</div><p class="hint">Tap a person to enter their name and their usual working hours at sea and in port. Their daily work and rest record (Work & Rest Hours) is filled in from these, and from the Statement of Facts for those who go to stations.</p>';
 }
@@ -939,14 +939,15 @@ function personView(id) {
   return topbar('crew') + `<h1 class="vtitle">${icon('person', 'c-crew')}<span>${esc(roleLabel(c))}</span></h1>
     <div class="card lcard">
       <label class="lf"><span class="lf-label">Name</span><input type="text" class="crew-name" data-id="${id}" value="${esc(c.name)}" placeholder="Name" autocomplete="off"></label>
-      <label class="lf"><span class="lf-label">Mooring &amp; anchor stations</span><input type="checkbox" class="crew-st" data-id="${id}" ${c.stations ? 'checked' : ''}></label>
+      <label class="lf"><span class="lf-label">Mooring stations<br><span class="muted small">tug made fast to all fast</span></span><input type="checkbox" class="crew-moor" data-id="${id}" ${c.mooring ? 'checked' : ''}></label>
+      <label class="lf"><span class="lf-label">Pilot &amp; anchor stations<br><span class="muted small">pilot on board to pilot away, anchoring</span></span><input type="checkbox" class="crew-st" data-id="${id}" ${c.stations ? 'checked' : ''}></label>
     </div>
     <h2 class="section">Usual hours at sea · ${esc(slotsHours(sea))}</h2>
     <div class="card rday-card">${slotGrid(sea, 'routineSlot', `data-id="${id}" data-kind="sea"`)}<p class="muted small">${esc(rangesText(sea) || 'Tap the boxes worked at sea, e.g. 04:00–08:00 and 16:00–20:00.')}</p></div>
     <h2 class="section">Usual hours in port · ${esc(slotsHours(port))}</h2>
     <div class="card rday-card">${slotGrid(port, 'routineSlot', `data-id="${id}" data-kind="port"`)}<p class="muted small">${esc(rangesText(port) || 'Tap the boxes worked on a port day.')}</p></div>
     <div class="card"><button type="button" class="srow" data-act="restOf" data-id="${id}">${icon('clock', 'c-rest')}<span>Work &amp; rest record</span>${icon('chevron', 'chev')}</button></div>
-    <p class="hint">A port day is any day from a port call’s arrival to its departure.${c.stations ? ' On port days, pilot on board to pilot away and anchoring are added from the Statement of Facts.' : ''}</p>`;
+    <p class="hint">A port day is any day from a port call’s arrival to its departure.${c.mooring || c.stations ? ' Ticked stations are added from the Statement of Facts.' : ''}</p>`;
 }
 
 // Add or change a work period. A "to" time before the "from" time ends the next day.
@@ -1086,9 +1087,10 @@ function sofSection(e) {
     lastDate = x.date || lastDate;
     return `${head}<button type="button" class="sof-row" data-act="sofEdit" data-log="${e.id}" data-id="${x.id}"><span class="sof-time">${esc(x.time)}</span><span>${esc(x.text)}</span></button>`;
   }).join('');
-  const ops = stationOps(e.sof, e.arrival, e.port);
-  const crew = data().crew.filter((c) => c.stations).map(shortName).join(', ');
-  const st = ops.length && crew ? `<div class="sof-st"><b>Stations</b> (${esc(crew)} shown working): ${ops.map((o) => `${esc(D.shortDate(o.start.slice(0, 10), today).replace(/^\w+ /, ''))} ${esc(o.start.slice(11))}–${esc(o.end.slice(11))} ${esc(o.title.replace(/ \(.*\)$/, '').toLowerCase())}`).join('; ')}</div>` : '';
+  const opsLine = (ops, who) => (ops.length && who ? `<div class="sof-st"><b>${esc(ops[0].title.replace(/ \(.*\)$/, ''))}</b> (${esc(who)} shown working): ${ops.map((o) => `${esc(D.shortDate(o.start.slice(0, 10), today).replace(/^\w+ /, ''))} ${esc(o.start.slice(11))}–${esc(o.end.slice(11))}`).join('; ')}</div>` : '');
+  const names = (key) => data().crew.filter((c) => c[key]).map(shortName).join(', ');
+  const st = opsLine(mooringOps(e.sof, e.arrival, e.port), names('mooring'))
+    + opsLine(stationOps(e.sof, e.arrival, e.port).map((o) => ({ ...o, title: 'Pilot & anchor stations' })), names('stations'));
   return `<h2 class="section">Statement of Facts</h2>
     <div class="card sof">${rows}${st}<button type="button" class="srow" data-act="sofAdd" data-log="${e.id}">${icon('plus', 'c-portlog')}<span>${list.length ? 'Add more entries' : 'Add entries (scan or type)'}</span></button></div>`;
 }
@@ -2458,6 +2460,7 @@ document.addEventListener('keydown', (e) => {
 
 main.addEventListener('change', (e) => {
   if (e.target.matches('.crew-name')) store.updateCrew(e.target.dataset.id, { name: e.target.value });
+  if (e.target.matches('.crew-moor')) store.updateCrew(e.target.dataset.id, { mooring: e.target.checked });
   if (e.target.matches('.crew-st')) store.updateCrew(e.target.dataset.id, { stations: e.target.checked });
   if (e.target.dataset.act === 'importJobs' && e.target.files[0]) {
     importJobsFile(e.target.files[0]);
