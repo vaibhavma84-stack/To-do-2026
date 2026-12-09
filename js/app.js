@@ -1936,6 +1936,8 @@ function settingsView() {
       <label class="srow">${icon('upload', 'c-muted')}<span>Import jobs (Excel or CSV)</span>${icon('chevron', 'chev')}<input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" data-act="importJobs" hidden></label>
     </div>
     <p class="hint">Export the Work Order List from ShipPalm and import it here. Each job keeps its title, description, interval, last done date and due date. Importing a newer list updates the jobs already here instead of adding them again. A repeating job's next due date is counted from the day you close it.</p>
+    <h2 class="section">Two phones</h2>
+    <div class="card"><button type="button" class="srow" data-act="syncOpen">${icon('repeat', 'c-portlog')}<span>Sync with the other phone<br><span class="muted small">${data().settings.lastSync ? `Last synced ${esc(D.shortDate(new Date(data().settings.lastSync).toISOString().slice(0, 10), store.today()))}` : 'Keep your phone and the ship’s phone the same'}</span></span>${icon('chevron', 'chev')}</button></div>
     <h2 class="section">Backup</h2>
     <div class="card">
       <button type="button" class="srow" data-act="export">${icon('download', 'c-muted')}<span>Export a backup file (all or some)<br><span class="muted small">${data().settings.lastBackup ? `Last full backup ${esc(D.shortDate(data().settings.lastBackup, store.today()))}` : 'No full backup yet'}</span></span></button>
@@ -2773,6 +2775,74 @@ async function importJobsFile(file) {
   });
 }
 
+// ---------- two phones ----------
+
+function openSync(note = '') {
+  const st = data().settings;
+  openSheet({
+    cls: 'editor',
+    html: `<div class="sheet-bar"><span></span><span class="sheet-title">Sync</span><button type="button" class="text-btn strong" data-x="close">Done</button></div>
+      ${note ? `<div class="card sync-note">${note}</div>` : ''}
+      <div class="card lcard"><label class="lf"><span class="lf-label">This phone</span><input type="text" class="sy-name" value="${esc(st.phoneName || '')}" placeholder="e.g. My phone, Ship's phone" autocomplete="off"></label></div>
+      <div class="card">
+        <button type="button" class="srow" data-x="send">${icon('share', 'c-portlog')}<span><b>1. Send to the other phone</b><br><span class="muted small">Choose Quick Share (or WhatsApp, email…)</span></span></button>
+        <label class="srow">${icon('download', 'c-portlog')}<span><b>2. Receive from the other phone</b><br><span class="muted small">Choose the sync file it sent (in Downloads)</span></span><input type="file" accept=".json,application/json" class="sy-file" hidden></label>
+      </div>
+      <label class="sy-ph"><input type="checkbox" class="sy-photos" ${st.syncPhotos === false ? '' : 'checked'}> <span>Send photos too (makes the file bigger)</span></label>
+      <p class="hint">Both phones keep everything: what is new on either phone goes onto the other, where the same thing was changed on both the newer change is kept, and what was deleted on one is deleted on the other. To make both the same: send from one phone and receive it on the other, then send back the other way.${st.lastSync ? `<br>Last synced ${esc(new Date(st.lastSync).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}.` : ''}</p>`,
+    mount: (el, sh) => {
+      const nameIn = el.querySelector('.sy-name');
+      nameIn.addEventListener('change', () => store.setSetting('phoneName', nameIn.value.trim()));
+      el.querySelector('.sy-photos').addEventListener('change', (ev) => store.setSetting('syncPhotos', ev.target.checked));
+      el.querySelector('.sy-file').addEventListener('change', async (ev) => {
+        const f = ev.target.files[0];
+        ev.target.value = '';
+        if (!f) return;
+        sh.close();
+        await receiveSync(f);
+      });
+      el.addEventListener('click', async (ev) => {
+        const b = ev.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x === 'close') return sh.close();
+        if (b.dataset.x === 'send') {
+          store.setSetting('phoneName', nameIn.value.trim());
+          await sendSync(el.querySelector('.sy-photos').checked);
+        }
+      });
+    },
+  });
+}
+
+async function sendSync(withPhotos) {
+  const st = data().settings;
+  const name = st.phoneName || 'the other phone';
+  toast(withPhotos ? 'Making the sync file with photos…' : 'Making the sync file…');
+  const photos = withPhotos ? await exportPhotos([...new Set(store.photoIds())]).catch(() => ({})) : {};
+  const file = { kind: 'todo2026-sync', version: 1, at: Date.now(), from: name, data: store.syncData(), photos };
+  const stamp = nowStamp().replace(/[-:]/g, '').replace('T', '-');
+  const slug = (st.phoneName || 'phone').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'phone';
+  await shareFile(JSON.stringify(file), `todo2026-sync-from-${slug}-${stamp}.json`, 'application/json');
+}
+
+async function receiveSync(file) {
+  let obj;
+  try { obj = JSON.parse(await file.text()); } catch { return toast('That is not a sync file'); }
+  let remote;
+  let from = 'the other phone';
+  if (obj?.kind === 'todo2026-sync' && obj.data) { remote = obj.data; from = obj.from || from; }
+  else if (obj && Array.isArray(obj.tasks)) remote = obj; // a full backup merges too
+  else return toast(obj?.parts ? 'That is a backup of some parts: use Restore for it' : 'That is not a sync file');
+  const photos = obj.photos || {};
+  const missing = {};
+  for (const [id, p] of Object.entries(photos)) if (!(await getPhoto(id).catch(() => null))) missing[id] = p;
+  if (Object.keys(missing).length) await importPhotos(missing).catch(() => toast('Some photos could not be added'));
+  const r = store.syncFrom(remote);
+  applyTheme();
+  const what = [r.added && `${r.added} new`, r.changed && `${r.changed} changed`, r.removed && `${r.removed} deleted`].filter(Boolean).join(', ') || 'nothing new';
+  openSync(`<div class="srow"><span><b>Synced with ${esc(from)}:</b> ${what}${Object.keys(missing).length ? ` · ${plural(Object.keys(missing).length, 'photo')} added` : ''}.<br><span class="muted small">Now tap <b>Send to the other phone</b> and receive it there, so it gets this phone’s changes too.</span></span></div>`);
+}
+
 async function importBackup(file) {
   try {
     const obj = JSON.parse(await file.text());
@@ -2826,6 +2896,7 @@ const actions = {
   installApp: async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; render(); },
   theme: (b) => { store.setSetting('theme', b.dataset.v); applyTheme(); },
   export: () => exportBackup(),
+  syncOpen: () => openSync(),
   calendarAll: () => sendToCalendar(data().tasks),
   tplOpen: (b) => templateMenu(b.dataset.id),
   logOpen: (b) => openLog(b.dataset.id),

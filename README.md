@@ -319,3 +319,13 @@ Port call → Documents → **Scan cargo documents (full set)**. Add photos of e
 ## Drills
 
 Work & Rest → **Drill or job for several people**. Choose the drill, the date and times, and tick the people. Drill half-hours show **D** in each person's day. The D stays even if you change that day's boxes by hand. To change or delete a drill, open it under **Work periods added**.
+
+## Two phones (sync)
+
+Settings → **Sync with the other phone**. Give each phone a name (e.g. *My phone*, *Ship's phone*).
+
+1. On one phone tap **Send to the other phone** and choose **Quick Share** (or WhatsApp, email).
+2. On the other phone tap **Receive from the other phone** and choose the file (it is in Downloads).
+3. Then do the same the other way, so both phones are the same.
+
+Both phones keep everything: what is new on either phone goes onto the other; where the same thing was changed on both, the newer change is kept; what was deleted on one phone is deleted on the other. Photos go too (untick *Send photos too* for a smaller file). Theme and backup reminders stay each phone's own. A full backup file can be received the same way: it adds what is missing without deleting anything.

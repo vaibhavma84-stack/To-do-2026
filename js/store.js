@@ -5,6 +5,7 @@ import { fixCaps, cleanWord, DEFAULT_CAPS, DEFAULT_MEANINGS } from './text.js';
 import { BUILT_IN_TEMPLATES, BUILT_IN_REV, BUILT_IN_ADDED, matchTemplate } from './templates.js';
 import { stationOps, mooringOps, permitNumbers, permitTitle } from './sof.js';
 import { workInDay } from './rest.js';
+import { track, mergeData, itemsOf, SYNC_SETTINGS } from './sync.js';
 
 export const STORAGE_KEY = 'todo2026.v1';
 
@@ -67,6 +68,12 @@ export const logDefaults = () => ({
 const CARRY_OVER = ['terminal', 'operation', 'cargo', 'manifoldConnection', 'side', 'manifolds', 'rate', 'rateUnit',
   'pumps', 'booster', 'heater', 'cargoTemp'];
 
+const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && o[k] !== undefined).map((k) => [k, o[k]]));
+function normalizeRemote(r) {
+  const d = normalize(r);
+  return { ...d, settings: pick(r.settings || {}, SYNC_SETTINGS), sync: r.sync || { stamps: {}, gone: {} } };
+}
+
 export function normalize(d) {
   const base = emptyData();
   if (!d || typeof d !== 'object') return base;
@@ -99,6 +106,7 @@ export class Store {
     this.clock = clock;
     this.listeners = new Set();
     this.data = this.load();
+    this._items = itemsOf(this.data);
     const seed = (list) => this.data.templates.push(...list.map((t) => ({ id: uid(), ...(t.key ? { key: t.key } : {}), title: t.title, items: [...t.items], ...(t.portCall ? { portCall: { ...t.portCall } } : {}) })));
     const keyed = BUILT_IN_TEMPLATES.filter((t) => t.key).map((t) => t.key);
     if (!this.data.settings.templatesSeeded) {
@@ -219,6 +227,8 @@ export class Store {
     this.saves = (this.saves || 0) + 1;
     if (this.batching) return;
     this.saveError = null;
+    // Note what changed, for keeping two phones the same (sync.js).
+    this._items = track(this.data, this._items);
     try { if (this.storage) this.storage.setItem(STORAGE_KEY, JSON.stringify(this.data)); }
     catch (e) { this.saveError = e; console.error('Could not save', e); }
     this.listeners.forEach((f) => f());
@@ -870,11 +880,33 @@ export class Store {
   }
 
   // Restore a backup of some parts: those parts are replaced, the rest stays.
+  // ---- Two phones ----
+
+  // What goes to the other phone: everything but the settings that belong to this phone.
+  syncData() {
+    const d = JSON.parse(JSON.stringify(this.data));
+    const keep = {};
+    for (const k of SYNC_SETTINGS) if (d.settings[k] !== undefined) keep[k] = d.settings[k];
+    d.settings = keep;
+    return d;
+  }
+
+  // Merges the other phone's data in. Returns { added, changed, removed }.
+  syncFrom(remote) {
+    const r = mergeData(this.data, normalizeRemote(remote));
+    this.data = normalize({ ...r.data, settings: { ...this.data.settings, ...pick(r.data.settings, SYNC_SETTINGS) } });
+    this.data.settings.lastSync = Date.now();
+    this._items = itemsOf(this.data);
+    this.save();
+    return { added: r.added, changed: r.changed, removed: r.removed };
+  }
+
   restoreParts(obj) {
     const parts = (obj.parts || []).filter((p) => BACKUP_PARTS[p]);
     const merged = { ...this.data };
     for (const p of parts) for (const k of BACKUP_PARTS[p].keys) if (obj[k] !== undefined) merged[k] = obj[k];
     this.data = normalize(merged);
+    this._items = null; // what came in keeps its own change times
     this.save();
     // Port calls brought in: their coming checklists go on this phone's to-do list.
     if (parts.includes('portlog') && !parts.includes('todos')) this.syncComingPortCalls();
@@ -999,6 +1031,7 @@ export class Store {
 
   replaceAll(data) {
     this.data = normalize(data);
+    this._items = null;
     if (!this.data.settings.capsApplied) { this.applyCaps(); this.data.settings.capsApplied = true; }
     this.save();
   }
