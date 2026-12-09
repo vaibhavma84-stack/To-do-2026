@@ -7,7 +7,7 @@ import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
 import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from './importer.js';
 import { readXlsx, isXlsx } from './xlsx.js';
-import { parseSOF, sortSOF, lopReport, DOC_TYPES, PERMIT_TYPES, stationOps, mooringOps } from './sof.js';
+import { parseSOF, sortSOF, lopReport, DOC_TYPES, PERMIT_TYPES, PERMIT_FULL, stationOps, mooringOps } from './sof.js';
 import { dayReport, reportFor, slotRanges, hm } from './rest.js';
 import { addPhoto, deletePhoto, photoURL, showPhotos, cleanUp, exportPhotos, importPhotos } from './photos.js';
 import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry, stayLabel, callState } from './portlog.js';
@@ -1148,7 +1148,7 @@ function openPermit(id) {
     cls: 'editor',
     html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">${old ? 'Permit' : 'New Permit'}</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
       <div class="card lcard">
-        <label class="lf"><span class="lf-label">Type</span><select class="p-type">${Object.entries(PERMIT_TYPES).map(([k, l]) => `<option value="${k}" ${p.type === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        <label class="lf"><span class="lf-label">Type</span><select class="p-type">${Object.entries(PERMIT_TYPES).map(([k, l]) => `<option value="${k}" ${p.type === k ? 'selected' : ''}>${esc(l)}${PERMIT_FULL[k] ? ` – ${esc(PERMIT_FULL[k])}` : ''}</option>`).join('')}</select></label>
         <label class="lf"><span class="lf-label">Permit no.</span><input type="text" class="p-number" value="${esc(p.number)}" placeholder="e.g. HW-12" autocomplete="off"></label>
         <label class="lf"><span class="lf-label">Job</span><input type="text" class="p-job" value="${esc(p.job)}" placeholder="e.g. Welding rail bracket" autocomplete="off"></label>
         <label class="lf"><span class="lf-label">Where</span><input type="text" class="p-location" value="${esc(p.location)}" placeholder="e.g. Main deck stbd" autocomplete="off"></label>

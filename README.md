@@ -297,7 +297,7 @@ npm test                      # unit tests (Node 20+)
 
 ## Permits
 
-Main screen → **Permits** → **+**. Enter the type (hot work, enclosed space…), number, job, place, the time you **signed** it and the time you **closed** it (**Now** fills the current time). Each signing counts as half an hour of work for the Chief Officer and shows as **P** in Work & Rest. The app tells you if you were **resting** at that time by your work & rest record (shown in red). **Export** gives a spreadsheet (CSV).
+Main screen → **Permits** → **+**. Enter the type (Hot Work, ESE – enclosed space entry, WAH – working at height…), number, job, place, the time you **signed** it and the time you **closed** it (**Now** fills the current time). Each signing counts as half an hour of work for the Chief Officer and shows as **P** in Work & Rest. The app tells you if you were **resting** at that time by your work & rest record (shown in red). **Export** gives a spreadsheet (CSV).
 
 ## Drills
 
