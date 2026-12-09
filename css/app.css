@@ -555,3 +555,6 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .mic-btn { flex: none; color: var(--accent, #0e7c86); }
 .mic-btn.on { color: #fff; background: var(--red); border-radius: 50%; animation: micpulse 1.2s ease-in-out infinite; }
 @keyframes micpulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--red) 25%, transparent); } }
+.backup-due { background: color-mix(in srgb, var(--red) 10%, var(--card)); }
+.backup-due .ic { color: var(--red); }
+.bd-btns { display: flex; gap: 18px; margin-top: 6px; }

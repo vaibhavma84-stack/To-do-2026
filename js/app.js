@@ -605,6 +605,7 @@ function homeView() {
   }
   return `<header class="home-top"><button type="button" class="search-pill" data-act="search">${icon('search')}<span>Quick Find</span></button><button type="button" class="icon-btn" data-go="settings" aria-label="Settings">${icon('sliders')}</button></header>
     ${installHint()}
+    ${backupHint()}
     ${store.saveError ? '<div class="warn">Your changes could not be saved on this phone. Free some storage, then try again.</div>' : ''}
     <nav class="group">${row('briefing')}${row('inbox', c.inbox)}</nav>
     <nav class="group">${row('today', c.today, c.due)}${row('upcoming')}${row('anytime')}${row('someday')}</nav>
@@ -612,6 +613,24 @@ function homeView() {
     <nav class="group">${row('logbook')}${row('trash')}</nav>
     ${lists ? `<section class="lists">${lists}</section>` : ''}
     <button type="button" class="new-list" data-act="newList">${icon('plus')}<span>New List</span></button>`;
+}
+
+// Weekly backup reminder: a full backup more than 7 days old (or none yet, once there is
+// something to keep). "Later" hides it until tomorrow.
+const BACKUP_DAYS = 7;
+function backupDue() {
+  const d = data();
+  const today = store.today();
+  if (!(d.tasks.length || d.portLog.length || d.work.length || Object.keys(d.crewDays).length)) return null;
+  if (d.settings.backupSnoozed === today) return null;
+  const last = d.settings.lastBackup;
+  if (last && D.diffDays(last, today) < BACKUP_DAYS) return null;
+  return { last, days: last ? D.diffDays(last, today) : null };
+}
+function backupHint() {
+  const due = backupDue();
+  if (!due) return '';
+  return `<div class="install backup-due"><div>${icon('download')}</div><div><b>Time to back up</b><br>${due.last ? `Last backup ${due.days} days ago.` : 'No backup made on this phone yet.'} Everything is kept only on this phone. Save a backup to Google Drive or email it.<div class="bd-btns"><button type="button" class="text-btn strong" data-act="export">Back up now</button><button type="button" class="text-btn" data-act="backupLater">Later</button></div></div></div>`;
 }
 
 function installHint() {
@@ -1577,10 +1596,10 @@ function settingsView() {
     <p class="hint">Export the Work Order List from ShipPalm and import it here. Each job keeps its title, description, interval, last done date and due date. Importing a newer list updates the jobs already here instead of adding them again. A repeating job's next due date is counted from the day you close it.</p>
     <h2 class="section">Backup</h2>
     <div class="card">
-      <button type="button" class="srow" data-act="export">${icon('download', 'c-muted')}<span>Export a backup file (all or some)</span></button>
+      <button type="button" class="srow" data-act="export">${icon('download', 'c-muted')}<span>Export a backup file (all or some)<br><span class="muted small">${data().settings.lastBackup ? `Last full backup ${esc(D.shortDate(data().settings.lastBackup, store.today()))}` : 'No full backup yet'}</span></span></button>
       <label class="srow">${icon('upload', 'c-muted')}<span>Restore from a backup file</span><input type="file" data-act="import" hidden></label>
     </div>
-    <p class="hint">Everything is stored only on this ${PHONE}. Export a backup now and then, and save it to ${ANDROID ? 'Google Drive or Files' : 'Files or iCloud Drive'}.</p>
+    <p class="hint">Everything is stored only on this ${PHONE}. A reminder shows on the main screen when the last full backup is more than a week old. Save it to ${ANDROID ? 'Google Drive or Files' : 'Files or iCloud Drive'}.</p>
     <h2 class="section">Data</h2>
     <div class="card"><button type="button" class="srow danger" data-act="eraseAll">${icon('trash')}<span>Erase all data</span></button></div>
     <p class="hint">${plural(d.tasks.length, 'to-do')} · ${plural(d.projects.length, 'project')} · ${plural(d.areas.length, 'area')}<br>To-do 2026 · version 1.2 (8 Dec 2026)</p>`;
@@ -2184,7 +2203,8 @@ function exportBackup() {
         photos = await exportPhotos(ids).catch(() => ({}));
       }
       const name = out.parts ? `todo-2026-${out.parts.join('-')}-${store.today()}.json` : `todo-2026-backup-${store.today()}.json`;
-      shareFile(JSON.stringify({ ...out, photos }), name, 'application/json');
+      const sent = await shareFile(JSON.stringify({ ...out, photos }), name, 'application/json');
+      if (sent && !out.parts) { store.setSetting('lastBackup', store.today()); toast('Backup saved'); }
     }),
   });
 }
@@ -2404,6 +2424,7 @@ const actions = {
   trashItem: (b) => trashItem(b.dataset.kind, b.dataset.id),
   emptyTrash: () => confirmSheet('Delete everything in the Trash for good?', 'Empty Trash', () => store.emptyTrash()),
   dismissInstall: () => store.setSetting('installHintDismissed', true),
+  backupLater: () => store.setSetting('backupSnoozed', store.today()),
   installApp: async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; render(); },
   theme: (b) => { store.setSetting('theme', b.dataset.v); applyTheme(); },
   export: () => exportBackup(),

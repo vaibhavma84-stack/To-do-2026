@@ -224,6 +224,10 @@ Google Drive). Choose what goes in it: **To-dos and lists**, **Checklists**, **P
 (with SOFs, documents, LOPs and photos) and **Crew and work & rest hours**. All ticked makes a
 full backup; **Restore from a backup file** then replaces everything on the phone.
 
+Once a week the main screen reminds you to back up: when the last full backup is more than 7
+days old, a banner offers **Back up now** (or **Later**, to hide it until tomorrow). Settings
+shows the date of the last full backup.
+
 A file with only some parts is for passing those on, say to the ship's phone without your own
 to-dos. Restoring it replaces just those parts and leaves the rest of that phone as it is.
 Port calls brought in this way put their coming checklists on that phone's to-do list.
