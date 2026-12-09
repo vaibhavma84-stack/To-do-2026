@@ -108,7 +108,8 @@ With an arrival date, the **Arrival** checklist is added to your to-dos for that
 one to-do, such as "Arrival Immingham" (it uses a checklist named for the port, like
 "Arrival Immingham", if you have one). The same goes for the **Departure** checklist on the
 departure date. Changing a date moves the to-do; clearing it or deleting the port call
-removes the to-do unless you've ticked something in it.
+removes the to-do unless you've ticked something in it. A port call entered with a past
+date adds no checklists for days already gone: each one appears only on its own day.
 
 Any checklist can be added to every port call: edit it in Checklists and set **Add to port
 calls** (2 days before arrival, day before arrival, arrival day, day before departure or
@@ -116,6 +117,27 @@ departure day). Two built-in checklists from the cargo readiness form come set u
 **Cargo Readiness – Before Arrival** (day before arrival) and **Cargo Readiness – On
 Arrival** (arrival day). **Export** saves the log
 as a spreadsheet file (CSV). Quick Find searches it too.
+
+### Statement of Facts, documents and Letters of Protest
+
+On a port call, tap **Add Statement of Facts**, tap the box, then **Scan Text** and point the
+camera at the paper SOF (or type one line per event, like `0642 Pilot on board`). The app
+splits it into timed entries; a date on its own line applies to the lines after it. You can
+also note the **quantity loaded or discharged** (MT or m³) and the **arrival and departure
+drafts** (fore and aft; mean and trim are worked out).
+
+**Scan a document** adds photos of a cargo document: Statement of Facts, NOR, Letter of
+Protest, B/L, manifest, ullage report, draft survey or other. Give a Letter of Protest its
+subject (such as "Slow discharge rate"). **Letters of Protest** at the top of the Port Log
+shows how many were issued, by subject and by port, for this year or any year, and can
+export the list.
+
+### Work & Rest Hours
+
+Lists → **Work & Rest Hours**. Tap **Start work** when you start and **Stop work** when
+you stop, or add a period by hand with +. Each day shows its rest, and a flag when it breaks
+the rules: at least 10 hours' rest in any day, 77 hours in any 7 days, rest in no more than
+2 periods, one of them at least 6 hours. **Export** saves the record as a CSV file.
 
 ### ShipPalm jobs
 

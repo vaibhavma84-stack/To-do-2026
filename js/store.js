@@ -13,7 +13,7 @@ export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().to
 // templates: saved checklists, [{ id, title, items: [text] }].
 // portLog: one entry per port call (see LOG_FIELDS).
 export const emptyData = () => ({
-  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [], portLog: [],
+  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [], portLog: [], work: [],
   settings: {
     theme: 'system', installHintDismissed: false,
     capsWords: [...DEFAULT_CAPS], capsMeanings: { ...DEFAULT_MEANINGS }, capsApplied: true,
@@ -38,6 +38,9 @@ export const logDefaults = () => ({
   manifoldConnection: '', side: '', manifolds: [],
   rate: '', rateUnit: 'm³/h', pumps: '', booster: null, heater: null, cargoTemp: '',
   densityExpected: '', densityObserved: '', notes: '', todoIds: {}, photos: [],
+  cargoQty: '', cargoUnit: 'MT', draftArrFwd: '', draftArrAft: '', draftDepFwd: '', draftDepAft: '',
+  sof: [], // Statement of Facts: [{ id, date, time, text }]
+  docs: [], // scanned documents: [{ id, type, subject, date, photos, notes }] (see sof.js DOC_TYPES)
 });
 
 // What carries over from a previous visit to the same port.
@@ -48,7 +51,7 @@ export function normalize(d) {
   const base = emptyData();
   if (!d || typeof d !== 'object') return base;
   const out = { ...base, ...d };
-  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog']) if (!Array.isArray(out[k])) out[k] = [];
+  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog', 'work']) if (!Array.isArray(out[k])) out[k] = [];
   out.portLog = out.portLog.filter((e) => e && e.id).map((e) => {
     // Entries from before arrival and departure dates had one date: the arrival.
     const { date, ...rest } = e;
@@ -107,6 +110,8 @@ export class Store {
         this.save();
       }
     }
+    if (!this.data.settings.backdatedCleaned && this.data.portLog.length) this.dropBackdatedPortTodos();
+    else this.data.settings.backdatedCleaned = true;
     if (!this.data.settings.capsApplied) {
       // Data saved before the capitalisation list existed: fix it once.
       this.applyCaps();
@@ -548,6 +553,8 @@ export class Store {
           if (t && !t.trashed && t.status === 'open' && (t.when !== sp.date || t.title !== sp.title)) this.updateTask(t.id, { when: sp.date, title: sp.title });
           continue;
         }
+        // A port call entered after the fact: no checklists for days already past.
+        if (sp.date < this.today()) continue;
         const tpl = sp.template();
         if (!tpl) continue;
         const n = this.addTask({ title: sp.title, when: sp.date, notes: e.terminal ? `Terminal: ${e.terminal}` : '',
@@ -559,6 +566,28 @@ export class Store {
     });
   }
 
+  // Earlier versions made checklist to-dos for back-dated port calls, dated in the past,
+  // so they showed in Today. Remove those that were made after their date and are
+  // still untouched. Runs once.
+  dropBackdatedPortTodos() {
+    if (this.data.settings.backdatedCleaned) return 0;
+    let n = 0;
+    this.batch(() => {
+      for (const e of this.data.portLog) {
+        const ids = { ...(e.todoIds || {}) };
+        for (const [k, tid] of Object.entries(ids)) {
+          const t = this.task(tid);
+          if (!t || t.trashed || t.status !== 'open' || !isDate(t.when) || t.checklist.some((c) => c.done)) continue;
+          const [y, m, d] = t.when.split('-').map(Number);
+          if (t.createdAt > new Date(y, m - 1, d + 1).getTime()) { this.trashTask(t.id); delete ids[k]; n++; }
+        }
+        e.todoIds = ids;
+      }
+      this.data.settings.backdatedCleaned = true;
+    });
+    return n;
+  }
+
   // After a checklist's port call setting changes: update port calls still to come.
   syncComingPortCalls() {
     const today = this.today();
@@ -567,9 +596,70 @@ export class Store {
     });
   }
 
+  // ---- Statement of Facts and documents (on a port call) ----
+
+  addSOF(lid, entries) {
+    const e = this.logEntry(lid);
+    if (!e) return [];
+    const add = entries.map((x) => ({ id: uid(), date: x.date || null, time: x.time, text: this.caps(x.text) }));
+    this.updateLog(lid, { sof: [...(e.sof || []), ...add] });
+    return add;
+  }
+
+  updateSOF(lid, sid, patch) {
+    const e = this.logEntry(lid);
+    if (!e) return;
+    this.updateLog(lid, { sof: e.sof.map((x) => (x.id === sid ? { ...x, ...patch, text: this.caps(patch.text ?? x.text) } : x)) });
+  }
+
+  deleteSOF(lid, sid) {
+    const e = this.logEntry(lid);
+    if (e) this.updateLog(lid, { sof: e.sof.filter((x) => x.id !== sid) });
+  }
+
+  saveDoc(lid, doc) {
+    const e = this.logEntry(lid);
+    if (!e) return null;
+    const d = { type: 'other', subject: '', date: null, photos: [], notes: '', ...doc, subject: this.caps((doc.subject || '').trim()) };
+    if (!d.id) d.id = uid();
+    const docs = (e.docs || []).some((x) => x.id === d.id) ? e.docs.map((x) => (x.id === d.id ? d : x)) : [...(e.docs || []), d];
+    this.updateLog(lid, { docs });
+    return d;
+  }
+
+  deleteDoc(lid, did) {
+    const e = this.logEntry(lid);
+    if (e) this.updateLog(lid, { docs: e.docs.filter((x) => x.id !== did) });
+  }
+
+  // ---- Work periods (for rest hours; see rest.js) ----
+
+  addWork(fields) {
+    const w = { id: uid(), title: '', start: null, end: null, ...fields, title: this.caps((fields.title || '').trim()) };
+    this.data.work.push(w);
+    this.save();
+    return w;
+  }
+
+  updateWork(id, patch) {
+    const w = this.data.work.find((x) => x.id === id);
+    if (!w) return null;
+    Object.assign(w, patch);
+    if (patch.title !== undefined) w.title = this.caps(patch.title.trim());
+    this.save();
+    return w;
+  }
+
+  deleteWork(id) {
+    this.data.work = this.data.work.filter((x) => x.id !== id);
+    this.save();
+  }
+
+  openWork() { return this.data.work.find((w) => w.start && !w.end) || null; }
+
   // Every photo id still in use (to-dos, trashed ones too, and port calls).
   photoIds() {
-    return [...this.data.tasks, ...this.data.portLog].flatMap((x) => x.photos || []);
+    return [...this.data.tasks, ...this.data.portLog, ...this.data.portLog.flatMap((e) => e.docs || [])].flatMap((x) => x.photos || []);
   }
 
   lastVisit(port, excludeId = null) {

@@ -7,6 +7,8 @@ import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
 import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from './importer.js';
 import { readXlsx, isXlsx } from './xlsx.js';
+import { parseSOF, sortSOF, lopReport, DOC_TYPES } from './sof.js';
+import { dayReport, hm } from './rest.js';
 import { addPhoto, deletePhoto, photoURL, showPhotos, cleanUp, exportPhotos, importPhotos } from './photos.js';
 import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry, stayLabel, callState } from './portlog.js';
 
@@ -36,6 +38,7 @@ const VIEWS = {
   trash: { title: 'Trash', icon: 'trash' },
   checklists: { title: 'Checklists', icon: 'checklist' },
   portlog: { title: 'Port Log', icon: 'anchor' },
+  rest: { title: 'Work & Rest Hours', icon: 'clock' },
 };
 
 // ---------- small helpers ----------
@@ -62,6 +65,7 @@ const ICONS = {
   repeat: '<path d="m17 2 3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
   list: '<path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4.5" cy="6" r=".6"/><circle cx="4.5" cy="12" r=".6"/><circle cx="4.5" cy="18" r=".6"/>',
   notes: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 19h4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   checklist: '<path d="m3 6 2 2 3-3M3 13l2 2 3-3M12 7h9M12 14h9M12 20h9"/>',
   area: '<path d="m12 2.5 8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5z"/><path d="m3.5 7.25 8.5 4.75 8.5-4.75M12 12v9.5"/>',
@@ -83,7 +87,7 @@ const ICONS = {
 };
 const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
 function autosize(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
 
@@ -518,7 +522,7 @@ function topbar(back = '', right = '') {
     const n = S.sel.size;
     return `<header class="topbar selecting"><span class="sel-count">${n ? `${n} selected` : 'Tap to-dos to select'}</span><div class="spacer"></div><button type="button" class="text-btn strong" data-act="selectDone">Done</button></header>`;
   }
-  const label = back.startsWith('area/') ? store.area(back.split('/')[1])?.title || 'Back' : back === 'portlog' ? 'Port Log' : 'Lists';
+  const label = back.startsWith('area/') ? store.area(back.split('/')[1])?.title || 'Back' : back === 'portlog' ? 'Port Log' : back === 'rest' ? 'Work & Rest' : 'Lists';
   const select = SELECTABLE.includes(S.route.view) ? `<button type="button" class="text-btn" data-act="selectStart">Select</button>` : '';
   return `<header class="topbar"><button type="button" class="back-btn" data-go="${back}">${icon('back')}<span>${esc(label)}</span></button><div class="spacer"></div>${select}${right}</header>`;
 }
@@ -575,7 +579,7 @@ function homeView() {
     ${store.saveError ? '<div class="warn">Your changes could not be saved on this phone. Free some storage, then try again.</div>' : ''}
     <nav class="group">${row('briefing')}${row('inbox', c.inbox)}</nav>
     <nav class="group">${row('today', c.today, c.due)}${row('upcoming')}${row('anytime')}${row('someday')}</nav>
-    <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}</nav>
+    <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}${row('rest', 0, restWarnings())}</nav>
     <nav class="group">${row('logbook')}${row('trash')}</nav>
     ${lists ? `<section class="lists">${lists}</section>` : ''}
     <button type="button" class="new-list" data-act="newList">${icon('plus')}<span>New List</span></button>`;
@@ -777,6 +781,7 @@ function logRow(e) {
 }
 
 function portLogView(id) {
+  if (id === 'lops') return lopView();
   if (id) return portCallView(id);
   const today = store.today();
   const log = sortedLog(data().portLog);
@@ -799,9 +804,122 @@ function portLogView(id) {
     const calls = past.filter((e) => (e.arrival || e.departure).startsWith(y));
     h += `<h2 class="section">${y === today.slice(0, 4) ? 'Earlier this year' : y}</h2><div class="card">${calls.map(logRow).join('')}</div>`;
   }
+  const lops = lopReport(data().portLog).lops.length;
+  if (lops) h = `<div class="card"><button type="button" class="srow" data-go="portlog/lops">${icon('notes', 'red')}<span>Letters of Protest</span><span class="f-val">${lops}</span>${icon('chevron', 'chev')}</button></div>` + h;
   return topbar('', log.length ? `<button type="button" class="text-btn" data-act="logExport">Export</button>` : '') + viewTitle('portlog')
     + (log.length ? h : empty('anchor', 'No port calls logged yet', 'Tap + to add a port call with its arrival and departure dates.'))
     + (log.length ? '<p class="hint">Tap a port call to see its details. Export saves the whole log as a spreadsheet file (CSV) that opens in Numbers or Excel.</p>' : '');
+}
+
+// ---------- work and rest hours ----------
+
+const nowStamp = () => `${store.today()}T${D.nowHM()}`;
+// Work periods, with one still running counted up to now.
+const workPeriods = () => data().work.map((w) => (w.start && !w.end ? { ...w, end: nowStamp() } : w)).filter((w) => w.start && w.end);
+const restDay = (day) => dayReport(workPeriods(), day);
+// Days with a problem in the last 7 days, for the red badge on the main screen.
+function restWarnings() {
+  if (!data().work.length) return 0;
+  let n = 0;
+  for (let i = 0; i < 7; i++) if (restDay(D.addDays(store.today(), -i)).problems.length) n++;
+  return n;
+}
+
+function dayBar(rep) {
+  return `<div class="rbar">${rep.work.map(([a, b]) => `<span style="left:${(a / 14.4).toFixed(2)}%;width:${((b - a) / 14.4).toFixed(2)}%"></span>`).join('')}</div>`;
+}
+
+function restView(day) {
+  if (D.isDate(day)) return restDayView(day);
+  const today = store.today();
+  const running = store.openWork();
+  const r = restDay(today);
+  const since = running ? D.diffDays(running.start.slice(0, 10), today) : 0;
+  let h = topbar('', data().work.length ? `<button type="button" class="text-btn" data-act="restExport">Export</button>` : '') + viewTitle('rest');
+  h += running
+    ? `<button type="button" class="big-btn stop" data-act="workStop">${icon('clock')}<span>Stop work<br><small>Working since ${esc(running.start.slice(11))}${since ? ` (${since === 1 ? 'yesterday' : D.shortDate(running.start.slice(0, 10), today)})` : ''}${running.title ? ` · ${esc(running.title)}` : ''}</small></span></button>`
+    : `<button type="button" class="big-btn" data-act="workStart">${icon('clock')}<span>Start work now</span></button>`;
+  h += `<h2 class="section">Today</h2><div class="card lcard">
+      <div class="lf"><span class="lf-label">Rest today</span><span class="lf-val ${r.rest < 600 ? 'red' : ''}">${hm(r.rest)}</span></div>
+      <div class="lf"><span class="lf-label">Rest in last 7 days</span><span class="lf-val ${r.week < 4620 ? 'red' : ''}">${hm(r.week)}</span></div>
+      ${r.problems.map((p) => `<div class="lf red">${icon('flag')}<span>${esc(p)}</span></div>`).join('')}
+    </div>`;
+  h += `<h2 class="section">Last 14 days</h2><div class="card">`;
+  for (let i = 0; i < 14; i++) {
+    const d = D.addDays(today, -i);
+    const rep = restDay(d);
+    h += `<button type="button" class="rrow" data-go="rest/${d}"><span class="rday">${i === 0 ? 'Today' : esc(D.shortDate(d, today))}</span>${dayBar(rep)}<span class="rrest ${rep.problems.length ? 'red' : ''}">${rep.problems.length ? icon('flag') : ''}${esc(hm(rep.rest))}</span></button>`;
+  }
+  h += `</div><p class="hint">Bars show work through each day (midnight to midnight); the hours are rest. Checked each day against the minimums: 10 hours of rest in the day, 77 hours in the last 7 days, rest in no more than 2 periods with one of at least 6 hours. Tap a day to see or change its work periods; + adds one.</p>`;
+  return h;
+}
+
+function restDayView(day) {
+  const today = store.today();
+  const r = restDay(day);
+  const end = D.addDays(day, 1);
+  const periods = data().work.filter((w) => w.start && w.start < `${end}T00:00` && (!w.end || w.end > `${day}T00:00`)).sort((a, b) => a.start.localeCompare(b.start));
+  const time = (stamp) => (stamp.slice(0, 10) === day ? stamp.slice(11) : `${D.shortDate(stamp.slice(0, 10), today)} ${stamp.slice(11)}`);
+  return topbar('rest') + `<h1 class="vtitle">${icon('clock', 'c-rest')}<span>${esc(D.parse(day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))}</span></h1>
+    <div class="card rday-card">${dayBar(r)}<div class="rscale"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div></div>
+    <div class="card lcard">
+      <div class="lf"><span class="lf-label">Work</span><span class="lf-val">${hm(r.worked)}</span></div>
+      <div class="lf"><span class="lf-label">Rest</span><span class="lf-val ${r.rest < 600 ? 'red' : ''}">${hm(r.rest)}${r.rests.length ? ` in ${plural(r.rests.length, 'period')}` : ''}</span></div>
+      <div class="lf"><span class="lf-label">Rest in 7 days to here</span><span class="lf-val ${r.week < 4620 ? 'red' : ''}">${hm(r.week)}</span></div>
+      ${r.problems.map((p) => `<div class="lf red">${icon('flag')}<span>${esc(p)}</span></div>`).join('')}
+    </div>
+    <h2 class="section">Work periods</h2>
+    <div class="card">${periods.map((w) => `<button type="button" class="srow" data-act="workEdit" data-id="${w.id}"><span><b>${esc(time(w.start))} – ${w.end ? esc(time(w.end)) : 'now'}</b>${w.title ? `<br><span class="muted small">${esc(w.title)}</span>` : ''}</span>${icon('chevron', 'chev')}</button>`).join('')}
+      <button type="button" class="srow" data-act="workAdd" data-day="${day}">${icon('plus', 'c-rest')}<span>Add work period</span></button></div>`;
+}
+
+// Add or change a work period. A "to" time before the "from" time ends the next day.
+function openWork(id, day) {
+  const w = id ? data().work.find((x) => x.id === id) : null;
+  const startDay = w ? w.start.slice(0, 10) : day;
+  const from = w ? w.start.slice(11) : '';
+  const to = w && w.end ? w.end.slice(11) : '';
+  openSheet({
+    cls: 'picker',
+    html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">${id ? 'Work Period' : 'Add Work Period'}</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
+      <input type="text" class="in-field w-title" placeholder="What (optional), e.g. Cargo watch" value="${esc(w?.title || '')}" autocomplete="off">
+      <div class="card lcard">
+        <label class="lf"><span class="lf-label">Date</span><input type="date" class="w-date" value="${esc(startDay)}"></label>
+        <label class="lf"><span class="lf-label">From</span><input type="time" class="w-from" value="${esc(from)}"></label>
+        <label class="lf"><span class="lf-label">To</span><input type="time" class="w-to" value="${esc(to)}"></label>
+      </div>
+      <p class="hint w-note">A “to” time earlier than “from” ends the next day.</p>
+      ${id ? `<div class="card"><button type="button" class="srow danger" data-x="del">${icon('trash')}<span>Delete work period</span></button></div>` : ''}`,
+    mount: (el, sh) => el.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-x]');
+      if (!b) return;
+      if (b.dataset.x === 'cancel') return sh.close();
+      if (b.dataset.x === 'del') { sh.close(); store.deleteWork(id); return; }
+      const date = el.querySelector('.w-date').value;
+      const f = el.querySelector('.w-from').value;
+      const t = el.querySelector('.w-to').value;
+      if (!date || !f || (!t && !(w && !w.end))) return toast('Fill in the date, from and to');
+      const start = `${date}T${f}`;
+      const end = t ? `${t > f ? date : D.addDays(date, 1)}T${t}` : null;
+      const title = el.querySelector('.w-title').value;
+      sh.close();
+      if (id) store.updateWork(id, { title, start, end });
+      else store.addWork({ title, start, end });
+    }),
+  });
+}
+
+function restCSV(days = 31) {
+  const today = store.today();
+  const rows = [['Date', 'Work periods', 'Hours of work', 'Hours of rest', 'Rest in last 7 days', 'Problems']];
+  const fmtRange = ([a, b]) => `${String(Math.floor(a / 60)).padStart(2, '0')}${String(a % 60).padStart(2, '0')}-${String(Math.floor(b / 60)).padStart(2, '0')}${String(b % 60).padStart(2, '0')}`;
+  for (let i = days - 1; i >= 0; i--) {
+    const d = D.addDays(today, -i);
+    const r = restDay(d);
+    rows.push([d, r.work.map(fmtRange).join(' '), (r.worked / 60).toFixed(1), (r.rest / 60).toFixed(1), (r.week / 60).toFixed(1), r.problems.join('; ')]);
+  }
+  const cell = (v) => (/[",\n\r;]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  return '\ufeff' + rows.map((x) => x.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
 // ---------- morning briefing ----------
@@ -868,6 +986,185 @@ function briefingText() {
   ].filter(Boolean).join('\n');
 }
 
+// "7.20 / 7.80 · mean 7.50 · trim 0.60 by the stern"
+function draftText(f, a) {
+  if (!f && !a) return '';
+  const x = parseFloat(f);
+  const y = parseFloat(a);
+  if (isNaN(x) || isNaN(y)) return `Fwd ${f || '–'} / Aft ${a || '–'}`;
+  const trim = y - x;
+  return `Fwd ${f} / Aft ${a} · mean ${((x + y) / 2).toFixed(2)} · ${trim === 0 ? 'even keel' : `trim ${Math.abs(trim).toFixed(2)} by the ${trim > 0 ? 'stern' : 'head'}`}`;
+}
+
+function sofSection(e) {
+  const today = store.today();
+  const list = sortSOF(e.sof || []);
+  let lastDate = null;
+  const rows = list.map((x) => {
+    const head = x.date && x.date !== lastDate ? `<div class="sof-day">${esc(D.shortDate(x.date, today))}</div>` : '';
+    lastDate = x.date || lastDate;
+    return `${head}<button type="button" class="sof-row" data-act="sofEdit" data-log="${e.id}" data-id="${x.id}"><span class="sof-time">${esc(x.time)}</span><span>${esc(x.text)}</span></button>`;
+  }).join('');
+  return `<h2 class="section">Statement of Facts</h2>
+    <div class="card sof">${rows}<button type="button" class="srow" data-act="sofAdd" data-log="${e.id}">${icon('plus', 'c-portlog')}<span>${list.length ? 'Add more entries' : 'Add entries (scan or type)'}</span></button></div>`;
+}
+
+function docsSection(e) {
+  const docs = (e.docs || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  return `<h2 class="section">Documents</h2>
+    <div class="card">${docs.map((d) => `<button type="button" class="srow" data-act="docOpen" data-log="${e.id}" data-id="${d.id}">${icon('notes', d.type === 'lop' ? 'red' : 'c-portlog')}<span>${esc(DOC_TYPES[d.type] || 'Document')}${d.subject ? `: ${esc(d.subject)}` : ''}<br><span class="muted small">${[d.date && D.shortDate(d.date, store.today()), d.photos?.length && plural(d.photos.length, 'page')].filter(Boolean).map(esc).join(' · ')}</span></span>${icon('chevron', 'chev')}</button>`).join('')}
+      <button type="button" class="srow" data-act="docOpen" data-log="${e.id}">${icon('camera', 'c-portlog')}<span>Scan a document</span></button></div>`;
+}
+
+// Add Statement of Facts entries from scanned or typed text.
+function openSOFAdd(lid) {
+  const e = store.logEntry(lid);
+  if (!e) return;
+  const start = e.arrival || store.today();
+  let entries = [];
+  openSheet({
+    cls: 'editor',
+    html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">Statement of Facts</span><button type="button" class="text-btn strong" data-x="add">Add</button></div>
+      <p class="hint">Tap the box, then tap <b>Scan Text</b> (or touch and hold the box and choose Scan Text) and point the camera at the Statement of Facts. Or type one line per event, e.g. “0642 Pilot on board”. A date on its own line applies to the lines after it.</p>
+      <textarea class="in-field sof-in" rows="8" placeholder="08/12/2026&#10;0600 EOSP&#10;0642 Pilot on board&#10;0730 All fast" data-nocaps="1"></textarea>
+      <h2 class="section">Entries found</h2>
+      <div class="card sof sof-prev"><div class="srow muted">Nothing yet.</div></div>`,
+    mount: (el, sh) => {
+      const ta = el.querySelector('.sof-in');
+      const pv = el.querySelector('.sof-prev');
+      const show = () => {
+        entries = parseSOF(ta.value, start);
+        pv.innerHTML = entries.length ? entries.map((x) => `<div class="sof-row"><span class="sof-time">${esc(x.date ? D.shortDate(x.date, store.today()).replace(/^\w+ /, '') : '')} ${esc(x.time)}</span><span>${esc(x.text)}</span></div>`).join('') : '<div class="srow muted">No times found yet. Each event needs a time like 0642 or 06:42.</div>';
+        el.querySelector('[data-x="add"]').textContent = entries.length ? `Add ${entries.length}` : 'Add';
+      };
+      ta.addEventListener('input', () => { autosize(ta); show(); });
+      setTimeout(() => ta.focus(), 300);
+      el.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x === 'cancel') return sh.close();
+        if (!entries.length) return toast('No entries with times found');
+        store.addSOF(lid, entries);
+        sh.close();
+        toast(`${plural(entries.length, 'entry', 'entries')} added`);
+      });
+    },
+  });
+}
+
+function openSOFEdit(lid, sid) {
+  const x = (store.logEntry(lid)?.sof || []).find((y) => y.id === sid);
+  if (!x) return;
+  openSheet({
+    cls: 'picker',
+    html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">Entry</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
+      <div class="card lcard">
+        <label class="lf"><span class="lf-label">Date</span><input type="date" class="s-date" value="${esc(x.date || '')}"></label>
+        <label class="lf"><span class="lf-label">Time</span><input type="time" class="s-time" value="${esc(x.time)}"></label>
+      </div>
+      <textarea class="in-field s-text" rows="2">${esc(x.text)}</textarea>
+      <div class="card"><button type="button" class="srow danger" data-x="del">${icon('trash')}<span>Delete entry</span></button></div>`,
+    mount: (el, sh) => el.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-x]');
+      if (!b) return;
+      if (b.dataset.x === 'cancel') return sh.close();
+      if (b.dataset.x === 'del') { sh.close(); store.deleteSOF(lid, sid); return; }
+      const text = el.querySelector('.s-text').value.trim();
+      sh.close();
+      store.updateSOF(lid, sid, { date: el.querySelector('.s-date').value || null, time: el.querySelector('.s-time').value || x.time, text: text || x.text });
+    }),
+  });
+}
+
+// A scanned document: its type, subject (for a Letter of Protest), date and pages.
+function openDoc(lid, did = null) {
+  const e = store.logEntry(lid);
+  if (!e) return;
+  const doc = did ? { ...(e.docs || []).find((x) => x.id === did) } : { type: 'sof', subject: '', date: e.arrival || store.today(), photos: [], notes: '' };
+  if (!doc.type) return;
+  const subjects = [...new Set(data().portLog.flatMap((x) => (x.docs || []).filter((d) => d.type === 'lop' && d.subject).map((d) => d.subject)))].sort();
+  const html = () => `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">${did ? 'Document' : 'Scan a Document'}</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
+    <div class="card lcard">
+      <label class="lf"><span class="lf-label">Type</span><select class="d-type">${Object.entries(DOC_TYPES).map(([k, v]) => `<option value="${k}" ${doc.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="lf"><span class="lf-label">${doc.type === 'lop' ? 'Subject' : 'Title'}</span><input type="text" class="d-subject" value="${esc(doc.subject)}" placeholder="${doc.type === 'lop' ? 'e.g. Slow discharge rate' : 'Optional'}" list="lop-subjects" autocomplete="off"></label>
+      <datalist id="lop-subjects">${doc.type === 'lop' ? subjects.map((x) => `<option value="${esc(x)}">`).join('') : ''}</datalist>
+      <label class="lf"><span class="lf-label">Date</span><input type="date" class="d-date" value="${esc(doc.date || '')}"></label>
+    </div>
+    <h2 class="section">Pages</h2>
+    <div class="d-pages">${photoStrip(doc.photos, { add: true })}</div>
+    <p class="hint">Tap Add, then Take Photo for each page (or choose scans from your photo library).</p>
+    <textarea class="in-field d-notes" rows="2" placeholder="Notes">${esc(doc.notes)}</textarea>
+    ${did ? `<div class="card"><button type="button" class="srow danger" data-x="del">${icon('trash')}<span>Delete document</span></button></div>` : ''}`;
+  const read = (el) => {
+    doc.type = el.querySelector('.d-type').value;
+    doc.subject = el.querySelector('.d-subject').value;
+    doc.date = el.querySelector('.d-date').value || null;
+    doc.notes = el.querySelector('.d-notes').value;
+  };
+  const used = () => new Set(store.photoIds());
+  openSheet({
+    cls: 'editor',
+    html: html(),
+    onClose: () => {
+      // Pages added to a document that wasn't saved.
+      if (!doc.saved) doc.photos.filter((p) => !used().has(p)).forEach((p) => deletePhoto(p).catch(() => {}));
+    },
+    mount: (el, sh) => {
+      showPhotos(el);
+      el.querySelector('.d-type').addEventListener('change', () => { read(el); sh.refresh(html()); });
+      el.addEventListener('change', async (ev) => {
+        if (!ev.target.matches('[data-photo-add]')) return;
+        read(el);
+        doc.photos = [...doc.photos, ...(await savePicked(ev.target))];
+        sh.refresh(html());
+      });
+      el.addEventListener('click', (ev) => {
+        const ph = ev.target.closest('[data-photo]');
+        if (ph) {
+          read(el);
+          const pid = ph.dataset.photo;
+          return viewPhoto(pid, () => { doc.photos = doc.photos.filter((x) => x !== pid); if (!used().has(pid)) deletePhoto(pid).catch(() => {}); sh.refresh(html()); });
+        }
+        const b = ev.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x === 'cancel') return sh.close();
+        if (b.dataset.x === 'del') {
+          return confirmSheet('Delete this document and its pages?', 'Delete', () => { doc.saved = true; sh.close(); store.deleteDoc(lid, did); dropUnused(doc.photos); });
+        }
+        read(el);
+        if (doc.type === 'lop' && !doc.subject.trim()) return toast('Give the Letter of Protest a subject');
+        doc.saved = true;
+        sh.close();
+        store.saveDoc(lid, doc);
+        toast(did ? 'Document saved' : `${DOC_TYPES[doc.type]} added`);
+      });
+    },
+  });
+}
+
+function dropUnused(ids) {
+  const used = new Set(store.photoIds());
+  ids.filter((p) => !used.has(p)).forEach((p) => deletePhoto(p).catch(() => {}));
+}
+
+// Letters of Protest across all port calls.
+function lopView() {
+  const years = [...new Set(lopReport(data().portLog).lops.map((l) => (l.date || '').slice(0, 4)).filter(Boolean))].sort().reverse();
+  const year = S.lopYear && years.includes(S.lopYear) ? S.lopYear : null;
+  const r = lopReport(data().portLog, { year });
+  const today = store.today();
+  const counts = (list) => `<div class="card">${list.map((x) => `<div class="srow"><span>${esc(x.name)}</span><span class="f-val">${x.count}</span></div>`).join('')}</div>`;
+  return topbar('portlog', r.lops.length ? `<button type="button" class="text-btn" data-act="lopExport">Export</button>` : '')
+    + `<h1 class="vtitle">${icon('notes', 'red')}<span>Letters of Protest</span></h1>`
+    + (years.length > 1 ? `<div class="segmented small">${[null, ...years].map((y) => `<button type="button" class="${year === y ? 'on' : ''}" data-act="lopYear" data-y="${y || ''}">${y || 'All'}</button>`).join('')}</div>` : '')
+    + (r.lops.length
+      ? `<p class="pc-sub big">${plural(r.lops.length, 'Letter of Protest', 'Letters of Protest')}${year ? ` in ${year}` : ''} at ${plural(r.byPort.length, 'port')}</p>
+        <h2 class="section">By subject</h2>${counts(r.bySubject)}
+        <h2 class="section">By port</h2>${counts(r.byPort)}
+        <h2 class="section">All</h2><div class="card">${r.lops.map((l) => `<button type="button" class="srow" data-act="logView" data-id="${l.callId}"><span>${esc(l.subject || 'No subject')}<br><span class="muted small">${esc(l.port || 'Port')} · ${l.date ? esc(D.shortDate(l.date, today)) : ''}</span></span>${icon('chevron', 'chev')}</button>`).join('')}</div>`
+      : empty('notes', 'No Letters of Protest yet', 'Scan one into a port call under Documents and choose “Letter of Protest”.'));
+}
+
 // The details of one port call.
 function portCallView(id) {
   const e = store.logEntry(id);
@@ -892,11 +1189,19 @@ function portCallView(id) {
       ${row('Time alongside', stayLabel(e))}
       ${row('Operation', OPERATIONS[e.operation])}
       ${row('Cargo', e.cargo)}
+      ${row(e.operation === 'load' ? 'Quantity loaded' : e.operation === 'discharge' ? 'Quantity discharged' : 'Cargo quantity', e.cargoQty ? `${e.cargoQty} ${e.cargoUnit || ''}` : '')}
     </div>
     ${todos.length ? `<h2 class="section">Checklists</h2><div class="card">${todos.map((t) => {
       const done = t.checklist.filter((c) => c.done).length;
       return `<button type="button" class="srow" data-act="pcTodo" data-id="${t.id}">${icon(t.status === 'done' ? 'check' : 'checklist', 'c-checklists')}<span>${esc(t.title)}<br><span class="muted small">${esc(D.whenLabel(t.when, today))} · ${done}/${t.checklist.length} done</span></span>${icon('chevron', 'chev')}</button>`;
     }).join('')}</div>` : ''}
+    ${sofSection(e)}
+    ${docsSection(e)}
+    <h2 class="section">Drafts</h2>
+    <div class="card lcard">
+      ${row('Arrival', draftText(e.draftArrFwd, e.draftArrAft))}
+      ${row('Departure', draftText(e.draftDepFwd, e.draftDepAft))}
+    </div>
     <h2 class="section">Manifold</h2>
     <div class="card lcard">
       ${row('Connection', e.manifoldConnection)}
@@ -940,6 +1245,7 @@ function logFormHTML(e) {
       <div class="lf"><span class="lf-label">Departure</span><input type="date" data-lf="departure" value="${esc(e.departure || '')}"><input type="time" data-lf="departureTime" value="${esc(e.departureTime || '')}" class="lf-time"></div>
       <div class="lf"><span class="lf-label">Operation</span>${seg('operation', { load: 'Loading', discharge: 'Discharging' })}</div>
       ${text('cargo', 'Cargo', 'e.g. Propane')}
+      <div class="lf"><span class="lf-label">${e.operation === 'load' ? 'Quantity loaded' : e.operation === 'discharge' ? 'Quantity discharged' : 'Cargo quantity'}</span><input type="text" inputmode="decimal" data-lf="cargoQty" value="${esc(e.cargoQty)}" placeholder="e.g. 23 450.5" data-nocaps="1" class="short">${seg('cargoUnit', { MT: 'MT', 'm³': 'm³' })}</div>
     </div>
     <h2 class="section">Manifold</h2>
     <div class="card lcard">
@@ -957,6 +1263,11 @@ function logFormHTML(e) {
       <div class="lf"><span class="lf-label">Booster pumps required</span>${yn('booster')}</div>
       <div class="lf"><span class="lf-label">Cargo heater required</span>${yn('heater')}</div>
       <div class="lf"><span class="lf-label">Cargo</span>${seg('cargoTemp', { cryogenic: 'Cryogenic', heated: 'Heated', ambient: 'Neither' })}</div>
+    </div>
+    <h2 class="section">Drafts (m)</h2>
+    <div class="card lcard">
+      <div class="lf"><span class="lf-label">Arrival</span><input type="text" inputmode="decimal" data-lf="draftArrFwd" value="${esc(e.draftArrFwd)}" placeholder="Fwd" data-nocaps="1" class="draft"><input type="text" inputmode="decimal" data-lf="draftArrAft" value="${esc(e.draftArrAft)}" placeholder="Aft" data-nocaps="1" class="draft"></div>
+      <div class="lf"><span class="lf-label">Departure</span><input type="text" inputmode="decimal" data-lf="draftDepFwd" value="${esc(e.draftDepFwd)}" placeholder="Fwd" data-nocaps="1" class="draft"><input type="text" inputmode="decimal" data-lf="draftDepAft" value="${esc(e.draftDepAft)}" placeholder="Aft" data-nocaps="1" class="draft"></div>
     </div>
     <h2 class="section">Water density</h2>
     <div class="card lcard">
@@ -1043,7 +1354,7 @@ function openLog(id) {
         if (b.dataset.seg) {
           // Tapping the chosen option again clears it.
           const f = b.dataset.seg;
-          const v = e()[f] === b.dataset.v && f !== 'rateUnit' ? '' : b.dataset.v;
+          const v = e()[f] === b.dataset.v && f !== 'rateUnit' && f !== 'cargoUnit' ? '' : b.dataset.v;
           store.updateLog(lid, { [f]: v });
           b.parentElement.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.v === v));
         } else if (b.dataset.yn) {
@@ -1186,6 +1497,7 @@ function render() {
       case 'checklists': html = checklistsView(); break;
       case 'portlog': html = portLogView(r.id); break;
       case 'briefing': html = briefingView(); break;
+      case 'rest': html = restView(r.id); break;
       default: html = homeView();
     }
   } catch (e) {
@@ -1897,6 +2209,28 @@ const actions = {
   tplOpen: (b) => templateMenu(b.dataset.id),
   logOpen: (b) => openLog(b.dataset.id),
   logView: (b) => go(`portlog/${b.dataset.id}`),
+  sofAdd: (b) => openSOFAdd(b.dataset.log),
+  workStart: () => { if (!store.openWork()) { store.addWork({ start: nowStamp(), end: null }); toast('Work started'); } },
+  workStop: () => {
+    const w = store.openWork();
+    if (!w) return;
+    let end = nowStamp();
+    if (end <= w.start) end = w.start;
+    store.updateWork(w.id, { end });
+    toast(`Work stopped · ${hm(dayReport([{ start: w.start, end }], w.start.slice(0, 10)).worked + (end.slice(0, 10) > w.start.slice(0, 10) ? dayReport([{ start: w.start, end }], end.slice(0, 10)).worked : 0))}`);
+  },
+  workEdit: (b) => openWork(b.dataset.id),
+  workAdd: (b) => openWork(null, b.dataset.day),
+  restExport: () => shareFile(restCSV(), `rest-hours-${store.today()}.csv`, 'text/csv'),
+  sofEdit: (b) => openSOFEdit(b.dataset.log, b.dataset.id),
+  docOpen: (b) => openDoc(b.dataset.log, b.dataset.id || null),
+  lopYear: (b) => { S.lopYear = b.dataset.y || null; render(); },
+  lopExport: () => {
+    const r = lopReport(data().portLog);
+    const rows = [['Date', 'Port', 'Subject', 'Notes'], ...r.lops.map((l) => [l.date, l.port, l.subject, l.notes])];
+    const cell = (v) => (/[",\n\r]/.test(String(v ?? '')) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? ''));
+    shareFile('\ufeff' + rows.map((x) => x.map(cell).join(',')).join('\r\n') + '\r\n', `letters-of-protest-${store.today()}.csv`, 'text/csv');
+  },
   briefingShare: async () => {
     const text = briefingText();
     try {
@@ -2034,6 +2368,7 @@ main.addEventListener('change', (e) => {
 fab.addEventListener('click', () => {
   if (S.route.view === 'checklists') editTemplate();
   else if (S.route.view === 'portlog') openLog(null);
+  else if (S.route.view === 'rest') openWork(null, D.isDate(S.route.id) ? S.route.id : store.today());
   else newTask(defaultsForRoute());
 });
 

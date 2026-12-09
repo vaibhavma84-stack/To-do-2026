@@ -14,6 +14,10 @@ export const LOG_COLUMNS = [
   ['Terminal / berth', (e) => e.terminal],
   ['Operation', (e) => OPERATIONS[e.operation] || ''],
   ['Cargo', (e) => e.cargo],
+  ['Cargo quantity', (e) => (e.cargoQty ? `${e.cargoQty} ${e.cargoUnit || ''}`.trim() : '')],
+  ['Arrival draft fwd / aft', (e) => [e.draftArrFwd, e.draftArrAft].some(Boolean) ? `${e.draftArrFwd || '-'} / ${e.draftArrAft || '-'}` : ''],
+  ['Departure draft fwd / aft', (e) => [e.draftDepFwd, e.draftDepAft].some(Boolean) ? `${e.draftDepFwd || '-'} / ${e.draftDepAft || '-'}` : ''],
+  ['Letters of Protest', (e) => (e.docs || []).filter((x) => x.type === 'lop').map((x) => x.subject || 'LOP').join('; ')],
   ['Manifold connection', (e) => e.manifoldConnection],
   ['Side alongside', (e) => SIDES[e.side] || ''],
   ['Manifolds in use', (e) => e.manifolds.join(' ')],
@@ -75,5 +79,5 @@ export function searchLog(log, qs) {
 
 export function isEmptyEntry(e) {
   return !e.port.trim() && !e.notes.trim() && !e.cargo.trim() && !e.manifoldConnection.trim() && !e.terminal.trim()
-    && !e.manifolds.length && !(e.photos || []).length && !e.rate && !e.pumps.trim() && !e.densityExpected && !e.densityObserved;
+    && !e.manifolds.length && !(e.photos || []).length && !(e.sof || []).length && !(e.docs || []).length && !e.cargoQty && !e.draftArrFwd && !e.draftDepFwd && !e.rate && !e.pumps.trim() && !e.densityExpected && !e.densityObserved;
 }

@@ -507,3 +507,32 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .section.red { color: var(--red, #d93b3b); }
 .sec-count { font-weight: 500; color: var(--text2); margin-left: 4px; }
 .section.red .sec-count { color: inherit; }
+
+/* statement of facts, documents, drafts */
+.lf input.draft { flex: 0 0 72px; text-align: center; background: var(--bg2); border-radius: 8px; margin-left: 6px; }
+.lf select { margin-left: auto; border: 0; background: var(--bg2); border-radius: 8px; padding: 6px 8px; font-size: 15px; max-width: 60%; }
+.sof { padding: 4px 0; }
+.sof-day { padding: 10px 14px 2px; font-size: 13px; font-weight: 600; color: var(--text2); }
+.sof-row { display: flex; gap: 12px; width: 100%; padding: 7px 14px; text-align: left; line-height: 1.35; }
+.sof-time { flex: none; min-width: 48px; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--c-portlog); }
+.sof-in { font-family: ui-monospace, Menlo, monospace; font-size: 15px; min-height: 140px; }
+.pc-sub.big { font-size: 17px; color: var(--text); margin-left: 4px; }
+
+/* work and rest hours */
+:root { --c-rest: #6a5acd; }
+.c-rest { color: var(--c-rest); }
+.big-btn { display: flex; align-items: center; gap: 12px; width: 100%; padding: 16px; border-radius: 14px; background: var(--c-rest); color: #fff; font-size: 18px; font-weight: 600; margin: 4px 0 8px; }
+.big-btn small { font-size: 14px; font-weight: 400; opacity: 0.9; }
+.big-btn.stop { background: var(--red); }
+.big-btn .ic { width: 28px; height: 28px; }
+.rrow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; }
+.card .rrow + .rrow { border-top: 1px solid var(--line); }
+.rday { flex: 0 0 82px; font-size: 14px; }
+.rbar { position: relative; flex: 1; height: 14px; border-radius: 4px; background: color-mix(in srgb, var(--c-rest) 14%, transparent); overflow: hidden; }
+.rbar span { position: absolute; top: 0; bottom: 0; background: var(--c-rest); }
+.rrest { flex: 0 0 auto; min-width: 64px; text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.rrest .ic { width: 16px; height: 16px; }
+.rday-card { padding: 14px; margin-bottom: 10px; }
+.rday-card .rbar { height: 22px; }
+.rscale { display: flex; justify-content: space-between; font-size: 11px; color: var(--text2); margin-top: 4px; }
+.lf.red .ic { width: 18px; height: 18px; }

@@ -161,3 +161,32 @@ test('new items reach built-in checklists already on the phone, once', () => {
   s.saveTemplate({ ...before, items: before.items.filter((x) => x !== 'TSR') });
   assert.ok(!new Store(storage, () => new Date(2026, 11, 8)).template('a').items.includes('TSR'));
 });
+
+test('a back-dated port call adds no checklists for days already past', () => {
+  const s = make(); // today 8 Dec
+  const old = s.addLog({ port: 'Antwerp', arrival: '2026-11-20', departure: '2026-11-22' });
+  s.syncPortCall(old.id);
+  assert.deepEqual(s.logEntry(old.id).todoIds, {});
+  // Arrived yesterday, sailing in 2 days: only the departure one.
+  const now = s.addLog({ port: 'Immingham', arrival: '2026-12-07', departure: '2026-12-10' });
+  s.syncPortCall(now.id);
+  assert.deepEqual(Object.keys(s.logEntry(now.id).todoIds), ['departure']);
+});
+
+test('checklist to-dos made earlier for back-dated port calls are cleared once', () => {
+  const storage = memory();
+  const at = new Date(2026, 11, 8, 10).getTime();
+  storage.setItem('todo2026.v1', JSON.stringify({
+    tasks: [
+      { id: 't1', title: 'Arrival Antwerp', when: '2026-11-20', checklist: [{ id: 'c', title: 'x', done: false }], createdAt: at },
+      { id: 't2', title: 'Arrival Rotterdam', when: '2026-11-20', checklist: [{ id: 'c', title: 'x', done: true }], createdAt: at },
+      { id: 't3', title: 'Arrival Le Havre', when: '2026-12-09', checklist: [], createdAt: at },
+    ],
+    portLog: [{ id: 'p1', port: 'Antwerp', arrival: '2026-11-20', todoIds: { arrival: 't1' } }, { id: 'p2', port: 'Rotterdam', arrival: '2026-11-20', todoIds: { arrival: 't2' } }, { id: 'p3', port: 'Le Havre', arrival: '2026-12-09', todoIds: { arrival: 't3' } }],
+    settings: { templatesSeeded: true, capsApplied: true },
+  }));
+  const s = new Store(storage, () => new Date(2026, 11, 8, 12));
+  assert.equal(s.task('t1').trashed, true);
+  assert.equal(s.task('t2').trashed, false, 'started ones stay');
+  assert.equal(s.task('t3').trashed, false, 'future ones stay');
+});
