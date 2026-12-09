@@ -72,3 +72,57 @@ export function lopReport(log, { year = null } = {}) {
   };
   return { lops, bySubject: count('subject'), byPort: count('port') };
 }
+
+// Mooring, pilotage and anchor stations, read from the Statement of Facts: the times the
+// station crew are at work. Returns [{ start, end, title }] ('YYYY-MM-DDTHH:MM'), rounded out
+// to whole half hours (start down, end up), with overlapping ones joined.
+//  - "Pilot on board" to the next "Pilot away" (or, with no pilot away, to the next all
+//    fast / anchored / brought up; or else one hour);
+//  - anchoring: "let go anchor" / "commenced heaving" to the next "brought up" / "anchored" /
+//    "anchor aweigh"; a lone anchor event counts as half an hour.
+const RE = {
+  pob: /\bpilot\b[^.]*?\b(on ?board|onboard|boarded|embarked|arrived)\b|\bp\.?o\.?b\b/i,
+  poff: /\bpilot\b[^.]*?\b(away|off|left|disembark\w*|dropped|landed)\b|\bpilot ?off\b/i,
+  berthed: /\b(all fast|made fast|all lines fast|anchored|brought up|anchor (?:holding|down))\b/i,
+  anchorStart: /\b(let ?go|dropp?(?:ed|ing)?|drop)\b[^.]*\banchor\b|\banchor\b[^.]*\b(let ?go|dropped)\b|\bheav(?:e|ed|ing)\b[^.]*\b(anchor|up)\b|\bstand ?by anchor\b/i,
+  anchorEnd: /\b(brought up|anchored|anchor (?:aweigh|up|home|secured|holding)|cable (?:up|home))\b/i,
+};
+const toMin = (date, time) => { const [y, m, d] = date.split('-').map(Number); const [h, mi] = time.split(':').map(Number); return Date.UTC(y, m - 1, d, h, mi) / 60000; };
+const fromMin = (n) => new Date(n * 60000).toISOString().slice(0, 16);
+
+export function stationOps(sof, fallbackDate = null, port = '') {
+  const list = sortSOF((sof || []).map((x) => ({ ...x, date: x.date || fallbackDate }))).filter((x) => x.date && x.time)
+    .map((x) => ({ ...x, at: toMin(x.date, x.time) }));
+  const ops = [];
+  const used = new Set();
+  const within = (from, hours, re) => list.find((y) => y.at >= from.at && y !== from && y.at - from.at <= hours * 60 && re.test(y.text));
+  for (const x of list) {
+    if (RE.pob.test(x.text) && !RE.poff.test(x.text)) {
+      const end = within(x, 12, RE.poff) || within(x, 12, RE.berthed);
+      if (end) used.add(end);
+      ops.push({ from: x.at, to: end ? end.at : x.at + 60, title: 'Pilot on board – pilot away' });
+    }
+  }
+  for (const x of list) {
+    if (used.has(x)) continue;
+    if (RE.anchorStart.test(x.text) && !RE.anchorEnd.test(x.text)) {
+      const end = within(x, 6, RE.anchorEnd);
+      if (end) used.add(end);
+      ops.push({ from: x.at, to: end ? end.at : x.at + 30, title: 'Anchor stations' });
+    } else if (RE.anchorEnd.test(x.text) || RE.anchorStart.test(x.text)) {
+      ops.push({ from: x.at, to: x.at + 30, title: 'Anchor stations' });
+    }
+  }
+  // Round to half hours and join overlapping ones.
+  const r = ops.map((o) => ({ ...o, from: Math.floor(o.from / 30) * 30, to: Math.max(Math.ceil(o.to / 30) * 30, Math.floor(o.from / 30) * 30 + 30) }))
+    .sort((a, b) => a.from - b.from);
+  const out = [];
+  for (const o of r) {
+    const last = out[out.length - 1];
+    if (last && o.from <= last.to) {
+      last.to = Math.max(last.to, o.to);
+      if (!last.title.includes(o.title)) last.title += `, ${o.title.toLowerCase()}`;
+    } else out.push({ ...o });
+  }
+  return out.map((o) => ({ start: fromMin(o.from), end: fromMin(o.to), title: port ? `${o.title} (${port})` : o.title }));
+}

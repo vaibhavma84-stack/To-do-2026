@@ -132,12 +132,25 @@ subject (such as "Slow discharge rate"). **Letters of Protest** at the top of th
 shows how many were issued, by subject and by port, for this year or any year, and can
 export the list.
 
-### Work & Rest Hours
+### Crew and Work & Rest Hours
 
-Lists → **Work & Rest Hours**. Tap **Start work** when you start and **Stop work** when
-you stop, or add a period by hand with +. Each day shows its rest, and a flag when it breaks
-the rules: at least 10 hours' rest in any day, 77 hours in any 7 days, rest in no more than
-2 periods, one of them at least 6 hours. **Export** saves the record as a CSV file.
+**Crew** lists the people whose hours are kept: Chief Officer, Cadet, Bosun, 3 ABs and 2 OS.
+Tap a person to enter their name and their usual working hours **at sea** and **in port**,
+by tapping 30-minute boxes. Bosun, OS 1 and OS 2 are marked for **mooring and anchor
+stations** (change this per person).
+
+**Work & Rest Hours** keeps a daily record for everyone. Each day is filled in by itself:
+- the usual in-port hours on any day from a port call's arrival to its departure, and the
+  usual at-sea hours on other days;
+- for those marked for stations, the times from each Statement of Facts: **pilot on board to
+  pilot away**, and **anchoring** (let go anchor to brought up, heaving to anchor aweigh),
+  rounded out to whole half hours;
+- for the Chief Officer, **Start work / Stop work** too.
+
+Tap a day to change its boxes; **Reset** goes back to the usual hours. Each day is checked
+against the rules: at least 10 hours' rest in any day, 77 hours in any 7 days, rest in no
+more than 2 periods, one of them at least 6 hours. **Export** saves everyone's last month as
+a CSV file.
 
 ### ShipPalm jobs
 

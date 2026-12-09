@@ -3,6 +3,8 @@
 import { todayStr, nextRepeat, isDate, addDays, diffDays } from './dates.js';
 import { fixCaps, cleanWord, DEFAULT_CAPS, DEFAULT_MEANINGS } from './text.js';
 import { BUILT_IN_TEMPLATES, BUILT_IN_REV, BUILT_IN_ADDED, matchTemplate } from './templates.js';
+import { stationOps } from './sof.js';
+import { workInDay } from './rest.js';
 
 export const STORAGE_KEY = 'todo2026.v1';
 
@@ -13,12 +15,17 @@ export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().to
 // templates: saved checklists, [{ id, title, items: [text] }].
 // portLog: one entry per port call (see LOG_FIELDS).
 export const emptyData = () => ({
-  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [], portLog: [], work: [],
+  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [], portLog: [], work: [], crew: [], crewDays: {},
   settings: {
     theme: 'system', installHintDismissed: false,
     capsWords: [...DEFAULT_CAPS], capsMeanings: { ...DEFAULT_MEANINGS }, capsApplied: true,
   },
 });
+
+// The people whose work and rest hours are kept: fixed places, names filled in.
+export const CREW_ROLES = [['co', 'Chief Officer'], ['cadet', 'Cadet'], ['bosun', 'Bosun'], ['ab1', 'AB'], ['ab2', 'AB'], ['ab3', 'AB'], ['os1', 'OS'], ['os2', 'OS']];
+// Those who go to mooring and anchor stations (can be changed per person).
+const STATION_ROLES = ['bosun', 'os1', 'os2'];
 
 const taskDefaults = () => ({
   title: '', notes: '', checklist: [], tags: [], when: null, evening: false, deadline: null,
@@ -51,7 +58,7 @@ export function normalize(d) {
   const base = emptyData();
   if (!d || typeof d !== 'object') return base;
   const out = { ...base, ...d };
-  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog', 'work']) if (!Array.isArray(out[k])) out[k] = [];
+  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog', 'work', 'crew']) if (!Array.isArray(out[k])) out[k] = [];
   out.portLog = out.portLog.filter((e) => e && e.id).map((e) => {
     // Entries from before arrival and departure dates had one date: the arrival.
     const { date, ...rest } = e;
@@ -62,6 +69,8 @@ export function normalize(d) {
   out.projects = out.projects.filter((p) => p && p.id).map((p) => ({ ...projectDefaults(), ...p }));
   out.areas = out.areas.filter((a) => a && a.id);
   out.tags = [...new Set(out.tags.filter((t) => typeof t === 'string'))];
+  out.crew = CREW_ROLES.map(([id, role]) => ({ id, name: '', sea: '', port: '', stations: STATION_ROLES.includes(id), ...((Array.isArray(d.crew) && d.crew.find((c) => c && c.id === id)) || {}), role }));
+  out.crewDays = d.crewDays && typeof d.crewDays === 'object' && !Array.isArray(d.crewDays) ? d.crewDays : {};
   out.settings = { ...base.settings, ...(d.settings || {}) };
   if (!Array.isArray(out.settings.capsWords)) out.settings.capsWords = [...DEFAULT_CAPS];
   if (!out.settings.capsMeanings || typeof out.settings.capsMeanings !== 'object') out.settings.capsMeanings = { ...DEFAULT_MEANINGS };
@@ -109,6 +118,11 @@ export class Store {
         this.syncComingPortCalls();
         this.save();
       }
+    }
+    if (!this.data.settings.crewNamed) {
+      for (const [id, name] of [['bosun', 'Amit'], ['os1', 'Sonu'], ['os2', 'Vivek']]) { const c = this.crew(id); if (c && !c.name) c.name = name; }
+      this.data.settings.crewNamed = true;
+      this.save();
     }
     if (!this.data.settings.backdatedCleaned && this.data.portLog.length) this.dropBackdatedPortTodos();
     else this.data.settings.backdatedCleaned = true;
@@ -171,7 +185,7 @@ export class Store {
       const raw = this.storage && this.storage.getItem(STORAGE_KEY);
       if (raw) return normalize(JSON.parse(raw));
     } catch (e) { console.error('Could not read saved data', e); }
-    return emptyData();
+    return normalize(emptyData());
   }
 
   // Run several changes and save once at the end.
@@ -182,6 +196,7 @@ export class Store {
   }
 
   save() {
+    this.saves = (this.saves || 0) + 1;
     if (this.batching) return;
     this.saveError = null;
     try { if (this.storage) this.storage.setItem(STORAGE_KEY, JSON.stringify(this.data)); }
@@ -655,7 +670,78 @@ export class Store {
     this.save();
   }
 
-  openWork() { return this.data.work.find((w) => w.start && !w.end) || null; }
+  openWork() { return this.data.work.find((w) => w.start && !w.end && (w.who || 'co') === 'co') || null; }
+
+  // ---- Crew and their work and rest record (see rest.js) ----
+  // Each person has usual hours at sea and in port (48 half hours, a string of 0s and 1s).
+  // A day's record is worked out: the usual hours for a sea or port day, plus mooring and
+  // anchor stations from the Statement of Facts for those marked for stations, plus any
+  // work periods added (for the Chief Officer, Start/Stop too). Tapping boxes on a day
+  // saves that day as changed by hand (crewDays), which then stands in for the usual hours.
+
+  workOf(id) { return this.data.work.filter((w) => (w.who || 'co') === id); }
+
+  crew(id) { return this.data.crew.find((c) => c.id === id) || null; }
+
+  updateCrew(id, patch) {
+    const c = this.crew(id);
+    if (!c) return;
+    Object.assign(c, patch);
+    if (patch.name !== undefined) c.name = patch.name.trim();
+    this.save();
+  }
+
+  setRoutine(id, kind, slots) { this.updateCrew(id, { [kind]: slots.map((x) => (x ? '1' : '0')).join('') }); }
+
+  // A port day: between a port call's arrival and departure (to today if not sailed yet).
+  portCallOn(day) {
+    return this.data.portLog.find((e) => e.arrival && e.arrival <= day && day <= (e.departure || (e.arrival > this.today() ? e.arrival : this.today()))) || null;
+  }
+
+  stationOpsOn(day) {
+    const next = addDays(day, 1);
+    if (!this.opsCache || this.opsCache.data !== this.data || this.opsCache.v !== this.saves) {
+      this.opsCache = { data: this.data, v: this.saves, ops: this.data.portLog.flatMap((e) => stationOps(e.sof, e.arrival, e.port)) };
+    }
+    return this.opsCache.ops.filter((o) => o.start < `${next}T00:00` && o.end > `${day}T00:00`);
+  }
+
+  crewDay(id, day) {
+    const c = this.crew(id);
+    const port = !!this.portCallOn(day);
+    const saved = this.data.crewDays[id]?.[day];
+    const bits = (str) => Array.from({ length: 48 }, (_, i) => str?.[i] === '1');
+    const slots = saved ? bits(saved) : bits(c?.[port ? 'port' : 'sea']);
+    const mark = (ranges) => { for (const [a, b] of ranges) for (let i = Math.floor(a / 30); i < Math.ceil(b / 30); i++) slots[i] = true; };
+    const ops = !saved && c?.stations ? this.stationOpsOn(day) : [];
+    mark(workInDay(ops, day));
+    const now = this.clock();
+    const nowStamp = `${this.today()}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    mark(workInDay(this.workOf(id).map((w) => (w.start && !w.end ? { ...w, end: nowStamp } : w)), day));
+    return { slots, edited: !!saved, port, ops };
+  }
+
+  // Save one person's day as changed by hand. Work periods in it are folded in (parts
+  // outside the day stay; a period still running is left alone).
+  setCrewDay(id, day, slots) {
+    const a = `${day}T00:00`;
+    const b = `${addDays(day, 1)}T00:00`;
+    const inDay = (w) => (w.who || 'co') === id && w.end && w.start < b && w.end > a;
+    const old = this.data.work.filter(inDay);
+    this.data.work = this.data.work.filter((w) => !inDay(w));
+    for (const w of old) {
+      if (w.start < a) this.data.work.push({ ...w, id: uid(), end: a });
+      if (w.end > b) this.data.work.push({ ...w, id: uid(), start: b });
+    }
+    this.data.crewDays[id] = { ...(this.data.crewDays[id] || {}), [day]: slots.map((x) => (x ? '1' : '0')).join('') };
+    this.save();
+  }
+
+  // Back to the usual hours (and stations) for that day.
+  resetCrewDay(id, day) {
+    if (this.data.crewDays[id]) delete this.data.crewDays[id][day];
+    this.save();
+  }
 
   // Every photo id still in use (to-dos, trashed ones too, and port calls).
   photoIds() {

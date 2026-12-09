@@ -536,3 +536,19 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .rday-card .rbar { height: 22px; }
 .rscale { display: flex; justify-content: space-between; font-size: 11px; color: var(--text2); margin-top: 4px; }
 .lf.red .ic { width: 18px; height: 18px; }
+:root { --c-crew: #2e8b57; }
+.c-crew { color: var(--c-crew); }
+.chips { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 8px; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: none; padding: 6px 12px; border-radius: 16px; background: var(--card); font-size: 14px; }
+.chip.on { background: var(--c-rest); color: #fff; }
+.sgrid { display: grid; gap: 2px; }
+.sg-hours { display: grid; grid-template-columns: repeat(6, 1fr); font-size: 11px; color: var(--text2); margin-top: 6px; }
+.sg-cells { display: grid; grid-template-columns: repeat(12, 1fr); gap: 2px; }
+.sg-cells .sg-cell:nth-child(2n) { margin-right: 2px; }
+.sg-cell { display: inline-block; height: 30px; min-width: 0; border-radius: 4px; background: color-mix(in srgb, var(--c-rest) 14%, transparent); padding: 0; }
+.sg-cell.on { background: var(--c-rest); }
+.sg-key { font-size: 12px; color: var(--text2); margin: 8px 0 0; display: flex; align-items: center; gap: 4px; }
+.sg-key .sg-cell { width: 14px; height: 14px; }
+.rday .small { font-size: 11px; }
+.sof-st { padding: 10px 14px; font-size: 13px; color: var(--text2); border-top: 1px solid var(--line); }

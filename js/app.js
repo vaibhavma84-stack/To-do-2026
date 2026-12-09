@@ -7,8 +7,8 @@ import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
 import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from './importer.js';
 import { readXlsx, isXlsx } from './xlsx.js';
-import { parseSOF, sortSOF, lopReport, DOC_TYPES } from './sof.js';
-import { dayReport, hm } from './rest.js';
+import { parseSOF, sortSOF, lopReport, DOC_TYPES , stationOps } from './sof.js';
+import { dayReport, reportFor, slotRanges, hm } from './rest.js';
 import { addPhoto, deletePhoto, photoURL, showPhotos, cleanUp, exportPhotos, importPhotos } from './photos.js';
 import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry, stayLabel, callState } from './portlog.js';
 
@@ -39,6 +39,7 @@ const VIEWS = {
   checklists: { title: 'Checklists', icon: 'checklist' },
   portlog: { title: 'Port Log', icon: 'anchor' },
   rest: { title: 'Work & Rest Hours', icon: 'clock' },
+  crew: { title: 'Crew', icon: 'person' },
 };
 
 // ---------- small helpers ----------
@@ -83,6 +84,7 @@ const ICONS = {
   share: '<path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5v10h14V11h-1"/>',
   bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
   select: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.5 9.5"/>',
+  person: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   anchor: '<circle cx="12" cy="5" r="2"/><path d="M12 7v14M8 10h8M4.5 13.5A7.5 7.5 0 0 0 12 21a7.5 7.5 0 0 0 7.5-7.5"/><path d="m3 15 1.5-1.5L6 15M18 15l1.5-1.5L21 15"/>',
 };
 const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -522,7 +524,7 @@ function topbar(back = '', right = '') {
     const n = S.sel.size;
     return `<header class="topbar selecting"><span class="sel-count">${n ? `${n} selected` : 'Tap to-dos to select'}</span><div class="spacer"></div><button type="button" class="text-btn strong" data-act="selectDone">Done</button></header>`;
   }
-  const label = back.startsWith('area/') ? store.area(back.split('/')[1])?.title || 'Back' : back === 'portlog' ? 'Port Log' : back === 'rest' ? 'Work & Rest' : 'Lists';
+  const label = back.startsWith('area/') ? store.area(back.split('/')[1])?.title || 'Back' : back === 'portlog' ? 'Port Log' : back === 'rest' ? 'Work & Rest' : back === 'crew' ? 'Crew' : 'Lists';
   const select = SELECTABLE.includes(S.route.view) ? `<button type="button" class="text-btn" data-act="selectStart">Select</button>` : '';
   return `<header class="topbar"><button type="button" class="back-btn" data-go="${back}">${icon('back')}<span>${esc(label)}</span></button><div class="spacer"></div>${select}${right}</header>`;
 }
@@ -579,7 +581,7 @@ function homeView() {
     ${store.saveError ? '<div class="warn">Your changes could not be saved on this phone. Free some storage, then try again.</div>' : ''}
     <nav class="group">${row('briefing')}${row('inbox', c.inbox)}</nav>
     <nav class="group">${row('today', c.today, c.due)}${row('upcoming')}${row('anytime')}${row('someday')}</nav>
-    <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}${row('rest', 0, restWarnings())}</nav>
+    <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}${row('rest', 0, restWarnings())}${row('crew')}</nav>
     <nav class="group">${row('logbook')}${row('trash')}</nav>
     ${lists ? `<section class="lists">${lists}</section>` : ''}
     <button type="button" class="new-list" data-act="newList">${icon('plus')}<span>New List</span></button>`;
@@ -814,14 +816,25 @@ function portLogView(id) {
 // ---------- work and rest hours ----------
 
 const nowStamp = () => `${store.today()}T${D.nowHM()}`;
-// Work periods, with one still running counted up to now.
-const workPeriods = () => data().work.map((w) => (w.start && !w.end ? { ...w, end: nowStamp() } : w)).filter((w) => w.start && w.end);
-const restDay = (day) => dayReport(workPeriods(), day);
-// Days with a problem in the last 7 days, for the red badge on the main screen.
+// Whose hours are shown (a crew place: co, cadet, bosun, ab1…).
+const restWho = () => (store.crew(S.restWho) ? S.restWho : 'co');
+const roleLabel = (c) => (/\d$/.test(c.id) ? `${c.role} ${c.id.slice(-1)}` : c.role);
+const crewName = (id) => { const c = store.crew(id); return c ? `${roleLabel(c)}${c.name ? ` ${c.name}` : ''}` : ''; };
+const shortName = (c) => c.name || roleLabel(c);
+const restDay = (day, who = restWho()) => reportFor((d) => slotRanges(store.crewDay(who, d).slots), day);
+const slotTime = (i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`;
+const slotsHours = (slots) => hm(slots.filter(Boolean).length * 30);
+const routineBits = (str) => Array.from({ length: 48 }, (_, i) => str?.[i] === '1');
+const rangesText = (slots) => slotRanges(slots).map(([a, b]) => `${slotTime(a / 30)}–${b === 1440 ? '24:00' : slotTime(b / 30)}`).join(', ');
+// People to check: the Chief Officer and anyone with a name or usual hours.
+const crewInUse = () => data().crew.filter((c) => c.id === 'co' || c.name || c.sea.includes('1') || c.port.includes('1'));
+// Days with a problem in the last 7 days (anyone's), for the red badge on the main screen.
 function restWarnings() {
-  if (!data().work.length) return 0;
   let n = 0;
-  for (let i = 0; i < 7; i++) if (restDay(D.addDays(store.today(), -i)).problems.length) n++;
+  for (const c of crewInUse()) {
+    if (c.id === 'co' && !store.workOf('co').length && !c.sea.includes('1') && !c.port.includes('1') && !data().crewDays.co) continue;
+    for (let i = 0; i < 7; i++) if (restDay(D.addDays(store.today(), -i), c.id).problems.length) n++;
+  }
   return n;
 }
 
@@ -829,17 +842,40 @@ function dayBar(rep) {
   return `<div class="rbar">${rep.work.map(([a, b]) => `<span style="left:${(a / 14.4).toFixed(2)}%;width:${((b - a) / 14.4).toFixed(2)}%"></span>`).join('')}</div>`;
 }
 
+function whoPicker() {
+  const who = restWho();
+  return `<div class="chips">${data().crew.map((c) => `<button type="button" class="chip ${who === c.id ? 'on' : ''}" data-act="restWho" data-who="${c.id}">${esc(shortName(c))}</button>`).join('')}</div>`;
+}
+
+// 48 half hours in 4 rows of 6 hours; each box toggles with data-act.
+function slotGrid(slots, act, attrs = '') {
+  let h = '<div class="sgrid">';
+  for (let row = 0; row < 4; row++) {
+    h += `<div class="sg-hours">${[0, 1, 2, 3, 4, 5].map((k) => `<span>${String(row * 6 + k).padStart(2, '0')}</span>`).join('')}</div><div class="sg-cells">`;
+    for (let k = 0; k < 12; k++) {
+      const i = row * 12 + k;
+      h += `<button type="button" class="sg-cell ${slots[i] ? 'on' : ''}" data-act="${act}" data-i="${i}" ${attrs} aria-label="${slotTime(i)}"></button>`;
+    }
+    h += '</div>';
+  }
+  return h + '</div><p class="sg-key"><span class="sg-cell on"></span> work <span class="sg-cell"></span> rest · each box is 30 minutes</p>';
+}
+
 function restView(day) {
   if (D.isDate(day)) return restDayView(day);
   const today = store.today();
-  const running = store.openWork();
+  const who = restWho();
+  const running = who === 'co' ? store.openWork() : null;
   const r = restDay(today);
   const since = running ? D.diffDays(running.start.slice(0, 10), today) : 0;
-  let h = topbar('', data().work.length ? `<button type="button" class="text-btn" data-act="restExport">Export</button>` : '') + viewTitle('rest');
-  h += running
-    ? `<button type="button" class="big-btn stop" data-act="workStop">${icon('clock')}<span>Stop work<br><small>Working since ${esc(running.start.slice(11))}${since ? ` (${since === 1 ? 'yesterday' : D.shortDate(running.start.slice(0, 10), today)})` : ''}${running.title ? ` · ${esc(running.title)}` : ''}</small></span></button>`
-    : `<button type="button" class="big-btn" data-act="workStart">${icon('clock')}<span>Start work now</span></button>`;
-  h += `<h2 class="section">Today</h2><div class="card lcard">
+  let h = topbar('', `<button type="button" class="text-btn" data-act="restExport">Export</button>`) + viewTitle('rest') + whoPicker();
+  h += `<h2 class="section">${esc(crewName(who))}</h2>`;
+  if (who === 'co') {
+    h += running
+      ? `<button type="button" class="big-btn stop" data-act="workStop">${icon('clock')}<span>Stop work<br><small>Working since ${esc(running.start.slice(11))}${since ? ` (${since === 1 ? 'yesterday' : D.shortDate(running.start.slice(0, 10), today)})` : ''}${running.title ? ` · ${esc(running.title)}` : ''}</small></span></button>`
+      : `<button type="button" class="big-btn" data-act="workStart">${icon('clock')}<span>Start work now</span></button>`;
+  }
+  h += `<div class="card lcard">
       <div class="lf"><span class="lf-label">Rest today</span><span class="lf-val ${r.rest < 600 ? 'red' : ''}">${hm(r.rest)}</span></div>
       <div class="lf"><span class="lf-label">Rest in last 7 days</span><span class="lf-val ${r.week < 4620 ? 'red' : ''}">${hm(r.week)}</span></div>
       ${r.problems.map((p) => `<div class="lf red">${icon('flag')}<span>${esc(p)}</span></div>`).join('')}
@@ -848,45 +884,87 @@ function restView(day) {
   for (let i = 0; i < 14; i++) {
     const d = D.addDays(today, -i);
     const rep = restDay(d);
-    h += `<button type="button" class="rrow" data-go="rest/${d}"><span class="rday">${i === 0 ? 'Today' : esc(D.shortDate(d, today))}</span>${dayBar(rep)}<span class="rrest ${rep.problems.length ? 'red' : ''}">${rep.problems.length ? icon('flag') : ''}${esc(hm(rep.rest))}</span></button>`;
+    const cd = store.crewDay(who, d);
+    h += `<button type="button" class="rrow" data-go="rest/${d}"><span class="rday">${i === 0 ? 'Today' : esc(D.shortDate(d, today))}<br><span class="muted small">${cd.port ? 'Port' : 'Sea'}${cd.edited ? ' · edited' : ''}</span></span>${dayBar(rep)}<span class="rrest ${rep.problems.length ? 'red' : ''}">${rep.problems.length ? icon('flag') : ''}${esc(hm(rep.rest))}</span></button>`;
   }
-  h += `</div><p class="hint">Bars show work through each day (midnight to midnight); the hours are rest. Checked each day against the minimums: 10 hours of rest in the day, 77 hours in the last 7 days, rest in no more than 2 periods with one of at least 6 hours. Tap a day to see or change its work periods; + adds one.</p>`;
+  h += `</div><div class="card"><button type="button" class="srow" data-go="crew/${who}">${icon('person', 'c-crew')}<span>Usual hours for ${esc(shortName(store.crew(who)))}</span>${icon('chevron', 'chev')}</button></div>
+    <p class="hint">Each day is filled in from the usual hours at sea or in port (set in Crew), plus mooring and anchor stations from the Statement of Facts for those marked for stations. Tap a day to change its 30-minute boxes. Hours shown are rest; each day is checked against the minimums: 10 hours of rest in the day, 77 hours in the last 7 days, rest in no more than 2 periods with one of at least 6 hours.</p>`;
   return h;
 }
 
 function restDayView(day) {
   const today = store.today();
+  const who = restWho();
   const r = restDay(day);
+  const cd = store.crewDay(who, day);
+  const call = store.portCallOn(day);
   const end = D.addDays(day, 1);
-  const periods = data().work.filter((w) => w.start && w.start < `${end}T00:00` && (!w.end || w.end > `${day}T00:00`)).sort((a, b) => a.start.localeCompare(b.start));
+  const periods = store.workOf(who).filter((w) => w.start && w.start < `${end}T00:00` && (!w.end || w.end > `${day}T00:00`)).sort((a, b) => a.start.localeCompare(b.start));
   const time = (stamp) => (stamp.slice(0, 10) === day ? stamp.slice(11) : `${D.shortDate(stamp.slice(0, 10), today)} ${stamp.slice(11)}`);
+  const source = cd.edited
+    ? `<div class="lf"><span class="lf-label">Changed by hand</span><button type="button" class="text-btn" data-act="slotReset" data-day="${day}">Reset</button></div>`
+    : `<div class="lf"><span class="lf-label">${cd.port ? `In port${call?.port ? ` · ${esc(call.port)}` : ''}` : 'At sea'}</span><span class="lf-val muted">usual hours</span></div>
+       ${cd.ops.map((o) => `<div class="lf"><span class="lf-label">${esc(o.title)}</span><span class="lf-val">${esc(time(o.start))}–${esc(time(o.end))}</span></div>`).join('')}`;
   return topbar('rest') + `<h1 class="vtitle">${icon('clock', 'c-rest')}<span>${esc(D.parse(day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))}</span></h1>
-    <div class="card rday-card">${dayBar(r)}<div class="rscale"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div></div>
-    <div class="card lcard">
+    ${whoPicker()}
+    <h2 class="section">${esc(crewName(who))}</h2>
+    <div class="card rday-card">${slotGrid(cd.slots, 'slot', `data-day="${day}"`)}</div>
+    <div class="card lcard">${source}
       <div class="lf"><span class="lf-label">Work</span><span class="lf-val">${hm(r.worked)}</span></div>
       <div class="lf"><span class="lf-label">Rest</span><span class="lf-val ${r.rest < 600 ? 'red' : ''}">${hm(r.rest)}${r.rests.length ? ` in ${plural(r.rests.length, 'period')}` : ''}</span></div>
       <div class="lf"><span class="lf-label">Rest in 7 days to here</span><span class="lf-val ${r.week < 4620 ? 'red' : ''}">${hm(r.week)}</span></div>
       ${r.problems.map((p) => `<div class="lf red">${icon('flag')}<span>${esc(p)}</span></div>`).join('')}
     </div>
-    <h2 class="section">Work periods</h2>
-    <div class="card">${periods.map((w) => `<button type="button" class="srow" data-act="workEdit" data-id="${w.id}"><span><b>${esc(time(w.start))} – ${w.end ? esc(time(w.end)) : 'now'}</b>${w.title ? `<br><span class="muted small">${esc(w.title)}</span>` : ''}</span>${icon('chevron', 'chev')}</button>`).join('')}
-      <button type="button" class="srow" data-act="workAdd" data-day="${day}">${icon('plus', 'c-rest')}<span>Add work period</span></button></div>`;
+    ${periods.length ? `<h2 class="section">Work periods added</h2>
+    <div class="card">${periods.map((w) => `<button type="button" class="srow" data-act="workEdit" data-id="${w.id}"><span><b>${esc(time(w.start))} – ${w.end ? esc(time(w.end)) : 'now'}</b>${w.title ? `<br><span class="muted small">${esc(w.title)}</span>` : ''}</span>${icon('chevron', 'chev')}</button>`).join('')}</div>` : ''}
+    <div class="card"><button type="button" class="srow" data-act="workAdd" data-day="${day}">${icon('plus', 'c-rest')}<span>Add work period</span></button></div>`;
+}
+
+// Crew: the fixed places, each with a name and usual hours at sea and in port.
+function crewView(id) {
+  if (id && store.crew(id)) return personView(id);
+  let h = topbar() + viewTitle('crew') + '<div class="card">';
+  for (const c of data().crew) {
+    const sea = routineBits(c.sea);
+    const port = routineBits(c.port);
+    h += `<button type="button" class="srow" data-go="crew/${c.id}">${icon('person', 'c-crew')}<span><b>${esc(roleLabel(c))}</b> ${c.name ? esc(c.name) : '<span class="muted">add name</span>'}<br><span class="muted small">Sea ${esc(slotsHours(sea))} · Port ${esc(slotsHours(port))}${c.stations ? ' · stations' : ''}</span></span>${icon('chevron', 'chev')}</button>`;
+  }
+  return h + '</div><p class="hint">Tap a person to enter their name and their usual working hours at sea and in port. Their daily work and rest record (Work & Rest Hours) is filled in from these, and from the Statement of Facts for those who go to stations.</p>';
+}
+
+function personView(id) {
+  const c = store.crew(id);
+  const sea = routineBits(c.sea);
+  const port = routineBits(c.port);
+  return topbar('crew') + `<h1 class="vtitle">${icon('person', 'c-crew')}<span>${esc(roleLabel(c))}</span></h1>
+    <div class="card lcard">
+      <label class="lf"><span class="lf-label">Name</span><input type="text" class="crew-name" data-id="${id}" value="${esc(c.name)}" placeholder="Name" autocomplete="off"></label>
+      <label class="lf"><span class="lf-label">Mooring &amp; anchor stations</span><input type="checkbox" class="crew-st" data-id="${id}" ${c.stations ? 'checked' : ''}></label>
+    </div>
+    <h2 class="section">Usual hours at sea · ${esc(slotsHours(sea))}</h2>
+    <div class="card rday-card">${slotGrid(sea, 'routineSlot', `data-id="${id}" data-kind="sea"`)}<p class="muted small">${esc(rangesText(sea) || 'Tap the boxes worked at sea, e.g. 04:00–08:00 and 16:00–20:00.')}</p></div>
+    <h2 class="section">Usual hours in port · ${esc(slotsHours(port))}</h2>
+    <div class="card rday-card">${slotGrid(port, 'routineSlot', `data-id="${id}" data-kind="port"`)}<p class="muted small">${esc(rangesText(port) || 'Tap the boxes worked on a port day.')}</p></div>
+    <div class="card"><button type="button" class="srow" data-act="restOf" data-id="${id}">${icon('clock', 'c-rest')}<span>Work &amp; rest record</span>${icon('chevron', 'chev')}</button></div>
+    <p class="hint">A port day is any day from a port call’s arrival to its departure.${c.stations ? ' On port days, pilot on board to pilot away and anchoring are added from the Statement of Facts.' : ''}</p>`;
 }
 
 // Add or change a work period. A "to" time before the "from" time ends the next day.
 function openWork(id, day) {
   const w = id ? data().work.find((x) => x.id === id) : null;
+  const who = w ? w.who || 'co' : restWho();
   const startDay = w ? w.start.slice(0, 10) : day;
   const from = w ? w.start.slice(11) : '';
   const to = w && w.end ? w.end.slice(11) : '';
   openSheet({
     cls: 'picker',
     html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">${id ? 'Work Period' : 'Add Work Period'}</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
+      <p class="hint">${esc(crewName(who))}</p>
       <input type="text" class="in-field w-title" placeholder="What (optional), e.g. Cargo watch" value="${esc(w?.title || '')}" autocomplete="off">
       <div class="card lcard">
         <label class="lf"><span class="lf-label">Date</span><input type="date" class="w-date" value="${esc(startDay)}"></label>
-        <label class="lf"><span class="lf-label">From</span><input type="time" class="w-from" value="${esc(from)}"></label>
-        <label class="lf"><span class="lf-label">To</span><input type="time" class="w-to" value="${esc(to)}"></label>
+        <label class="lf"><span class="lf-label">From</span><input type="time" class="w-from" step="1800" value="${esc(from)}"></label>
+        <label class="lf"><span class="lf-label">To</span><input type="time" class="w-to" step="1800" value="${esc(to)}"></label>
       </div>
       <p class="hint w-note">A “to” time earlier than “from” ends the next day.</p>
       ${id ? `<div class="card"><button type="button" class="srow danger" data-x="del">${icon('trash')}<span>Delete work period</span></button></div>` : ''}`,
@@ -904,22 +982,25 @@ function openWork(id, day) {
       const title = el.querySelector('.w-title').value;
       sh.close();
       if (id) store.updateWork(id, { title, start, end });
-      else store.addWork({ title, start, end });
+      else store.addWork({ title, start, end, who });
     }),
   });
 }
 
+// Everyone's record for the last month, one row per person per day.
 function restCSV(days = 31) {
   const today = store.today();
-  const rows = [['Date', 'Work periods', 'Hours of work', 'Hours of rest', 'Rest in last 7 days', 'Problems']];
+  const rows = [['Rank', 'Name', 'Date', 'Sea/Port', 'Work periods', 'Hours of work', 'Hours of rest', 'Rest in last 7 days', 'Problems']];
   const fmtRange = ([a, b]) => `${String(Math.floor(a / 60)).padStart(2, '0')}${String(a % 60).padStart(2, '0')}-${String(Math.floor(b / 60)).padStart(2, '0')}${String(b % 60).padStart(2, '0')}`;
-  for (let i = days - 1; i >= 0; i--) {
-    const d = D.addDays(today, -i);
-    const r = restDay(d);
-    rows.push([d, r.work.map(fmtRange).join(' '), (r.worked / 60).toFixed(1), (r.rest / 60).toFixed(1), (r.week / 60).toFixed(1), r.problems.join('; ')]);
+  for (const c of crewInUse()) {
+    for (let i = days - 1; i >= 0; i--) {
+      const d = D.addDays(today, -i);
+      const r = restDay(d, c.id);
+      rows.push([roleLabel(c), c.name, d, store.portCallOn(d) ? 'Port' : 'Sea', r.work.map(fmtRange).join(' '), (r.worked / 60).toFixed(1), (r.rest / 60).toFixed(1), (r.week / 60).toFixed(1), r.problems.join('; ')]);
+    }
   }
   const cell = (v) => (/[",\n\r;]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
-  return '\ufeff' + rows.map((x) => x.map(cell).join(',')).join('\r\n') + '\r\n';
+  return '﻿' + rows.map((x) => x.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
 // ---------- morning briefing ----------
@@ -1005,8 +1086,11 @@ function sofSection(e) {
     lastDate = x.date || lastDate;
     return `${head}<button type="button" class="sof-row" data-act="sofEdit" data-log="${e.id}" data-id="${x.id}"><span class="sof-time">${esc(x.time)}</span><span>${esc(x.text)}</span></button>`;
   }).join('');
+  const ops = stationOps(e.sof, e.arrival, e.port);
+  const crew = data().crew.filter((c) => c.stations).map(shortName).join(', ');
+  const st = ops.length && crew ? `<div class="sof-st"><b>Stations</b> (${esc(crew)} shown working): ${ops.map((o) => `${esc(D.shortDate(o.start.slice(0, 10), today).replace(/^\w+ /, ''))} ${esc(o.start.slice(11))}–${esc(o.end.slice(11))} ${esc(o.title.replace(/ \(.*\)$/, '').toLowerCase())}`).join('; ')}</div>` : '';
   return `<h2 class="section">Statement of Facts</h2>
-    <div class="card sof">${rows}<button type="button" class="srow" data-act="sofAdd" data-log="${e.id}">${icon('plus', 'c-portlog')}<span>${list.length ? 'Add more entries' : 'Add entries (scan or type)'}</span></button></div>`;
+    <div class="card sof">${rows}${st}<button type="button" class="srow" data-act="sofAdd" data-log="${e.id}">${icon('plus', 'c-portlog')}<span>${list.length ? 'Add more entries' : 'Add entries (scan or type)'}</span></button></div>`;
 }
 
 function docsSection(e) {
@@ -1498,6 +1582,7 @@ function render() {
       case 'portlog': html = portLogView(r.id); break;
       case 'briefing': html = briefingView(); break;
       case 'rest': html = restView(r.id); break;
+      case 'crew': html = crewView(r.id); break;
       default: html = homeView();
     }
   } catch (e) {
@@ -1508,7 +1593,7 @@ function render() {
   if (main.querySelector('img[data-photo-src]')) showPhotos(main);
   main.dataset.view = r.view;
   main.classList.toggle('selecting', !!S.sel);
-  fab.hidden = !!S.sel || ['logbook', 'trash', 'settings'].includes(r.view)
+  fab.hidden = !!S.sel || ['logbook', 'trash', 'settings', 'crew'].includes(r.view)
     || (r.view === 'project' && !store.project(r.id)) || (r.view === 'area' && !store.area(r.id));
   updateBadge();
 }
@@ -2222,6 +2307,23 @@ const actions = {
   workEdit: (b) => openWork(b.dataset.id),
   workAdd: (b) => openWork(null, b.dataset.day),
   restExport: () => shareFile(restCSV(), `rest-hours-${store.today()}.csv`, 'text/csv'),
+  restWho: (b) => { S.restWho = b.dataset.who; render(); },
+  restOf: (b) => { S.restWho = b.dataset.id; go('rest'); },
+  slot: (b) => {
+    const who = restWho();
+    const slots = store.crewDay(who, b.dataset.day).slots;
+    const i = Number(b.dataset.i);
+    slots[i] = !slots[i];
+    store.setCrewDay(who, b.dataset.day, slots);
+  },
+  slotReset: (b) => confirmSheet('Go back to the usual hours (and stations from the Statement of Facts) for this day? Your changes to it are lost.', 'Reset', () => store.resetCrewDay(restWho(), b.dataset.day)),
+  routineSlot: (b) => {
+    const c = store.crew(b.dataset.id);
+    const slots = routineBits(c[b.dataset.kind]);
+    const i = Number(b.dataset.i);
+    slots[i] = !slots[i];
+    store.setRoutine(c.id, b.dataset.kind, slots);
+  },
   sofEdit: (b) => openSOFEdit(b.dataset.log, b.dataset.id),
   docOpen: (b) => openDoc(b.dataset.log, b.dataset.id || null),
   lopYear: (b) => { S.lopYear = b.dataset.y || null; render(); },
@@ -2355,6 +2457,8 @@ document.addEventListener('keydown', (e) => {
 }, true);
 
 main.addEventListener('change', (e) => {
+  if (e.target.matches('.crew-name')) store.updateCrew(e.target.dataset.id, { name: e.target.value });
+  if (e.target.matches('.crew-st')) store.updateCrew(e.target.dataset.id, { stations: e.target.checked });
   if (e.target.dataset.act === 'importJobs' && e.target.files[0]) {
     importJobsFile(e.target.files[0]);
     e.target.value = '';

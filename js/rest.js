@@ -27,7 +27,23 @@ export function workInDay(periods, day) {
 }
 
 export function dayReport(periods, day) {
-  const work = workInDay(periods, day);
+  return reportFor((d) => workInDay(periods, d), day);
+}
+
+// 48 half-hour slots (true: work) to [from, to] minute ranges.
+export function slotRanges(slots) {
+  const out = [];
+  for (let i = 0; i < 48; i++) {
+    if (!slots[i]) continue;
+    const last = out[out.length - 1];
+    if (last && last[1] === i * 30) last[1] += 30; else out.push([i * 30, i * 30 + 30]);
+  }
+  return out;
+}
+
+// The day's report, given a function that returns any day's work ranges.
+export function reportFor(workFor, day) {
+  const work = workFor(day);
   const worked = work.reduce((n, [x, y]) => n + y - x, 0);
   // Rest periods: the gaps between work, within the day.
   const rests = [];
@@ -37,7 +53,7 @@ export function dayReport(periods, day) {
   const rest = 1440 - worked;
   let week = 0;
   for (let i = 0; i < 7; i++) {
-    const w = workInDay(periods, addDays(day, -i)).reduce((n, [x, y]) => n + y - x, 0);
+    const w = workFor(addDays(day, -i)).reduce((n, [x, y]) => n + y - x, 0);
     week += 1440 - w;
   }
   const problems = [];
