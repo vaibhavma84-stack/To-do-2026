@@ -194,6 +194,13 @@ BWRB (Ballast Water Record Book), GRB (Garbage Record Book) and DLB (Deck Log Bo
 written in capitals however you type them. Add more words, with their meanings, in Settings.
 Quick Find matches a short form and its meaning, so searching "garbage" finds GRB.
 
+### Dictating a to-do
+
+In **New To-Do**, tap the **microphone** and say it: "tomorrow check BWRB and GRB" adds two
+to-dos for tomorrow, the same as typing it. Tap in **Notes** first to dictate the notes
+instead. Dictation needs the internet on most phones. Without it, use the microphone on the
+keyboard (Gboard works offline once its offline speech is downloaded).
+
 ### Typing dates in a new to-do
 
 The title of a new to-do understands a few phrases, shown before you add it:

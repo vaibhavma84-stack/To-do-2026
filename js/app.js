@@ -85,6 +85,7 @@ const ICONS = {
   bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
   select: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.5 9.5"/>',
   person: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
   anchor: '<circle cx="12" cy="5" r="2"/><path d="M12 7v14M8 10h8M4.5 13.5A7.5 7.5 0 0 0 12 21a7.5 7.5 0 0 0 7.5-7.5"/><path d="m3 15 1.5-1.5L6 15M18 15l1.5-1.5L21 15"/>',
 };
 const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -163,6 +164,7 @@ function openSheet({ html, mount, cls = '', onClose }) {
     },
     close(fromBack = false) {
       if (sheet.closed) return;
+      if (dictation) dictation.abort();
       sheet.closed = true;
       document.activeElement?.blur?.();
       wrap.classList.remove('open');
@@ -1903,6 +1905,43 @@ function destinationLabel(f) {
   return parts.join(' · ') || 'Inbox';
 }
 
+// Voice dictation into a text field (Chrome on Android, Safari on iPhone). Speaking adds to
+// what is already there; tap again to stop. It needs the internet on most phones: without
+// it, the microphone on the keyboard (Gboard, with offline speech downloaded) still works.
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let dictation = null;
+function dictate(field, btn) {
+  if (dictation) { dictation.stop(); return; }
+  if (!SpeechRec) return toast('Use the microphone on the keyboard to dictate');
+  const r = new SpeechRec();
+  r.lang = /^en/i.test(navigator.language || '') ? navigator.language : 'en-IN';
+  r.interimResults = true;
+  r.continuous = false;
+  const base = field.value.trim();
+  let heard = false;
+  r.onresult = (ev) => {
+    const text = [...ev.results].map((x) => x[0].transcript).join(' ').trim();
+    heard = heard || !!text;
+    field.value = base ? `${base} ${text}` : text.charAt(0).toUpperCase() + text.slice(1);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  r.onerror = (ev) => {
+    const why = {
+      'not-allowed': `Allow the microphone for ${ANDROID ? 'Chrome' : 'Safari'} to dictate`,
+      'service-not-allowed': 'Dictation is turned off on this phone',
+      network: 'Dictation needs the internet. Use the microphone on the keyboard instead',
+      'no-speech': 'Didn’t hear anything. Tap the microphone and speak',
+      'audio-capture': 'No microphone found',
+    }[ev.error];
+    if (why) toast(why);
+  };
+  r.onend = () => { dictation = null; btn.classList.remove('on'); if (heard) field.focus(); };
+  try { r.start(); } catch { return toast('Dictation could not start'); }
+  dictation = r;
+  btn.classList.add('on');
+}
+const micBtn = () => (SpeechRec ? `<button type="button" class="icon-btn mic-btn" data-x="mic" aria-label="Dictate">${icon('mic')}</button>` : '');
+
 function newTask(defaults = {}) {
   const today = store.today();
   // One sentence can hold several jobs: "tomorrow complete cargo plan and bwrb" adds two
@@ -1927,15 +1966,24 @@ function newTask(defaults = {}) {
   openSheet({
     cls: 'quick',
     html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">New To-Do</span><button type="button" class="text-btn strong" data-x="add">Add</button></div>
-      <div class="qe"><div class="qe-row"><span class="check"></span><input class="qe-title" type="text" placeholder="New To-Do" enterkeyhint="done" autocomplete="off" autocapitalize="sentences"></div>
+      <div class="qe"><div class="qe-row"><span class="check"></span><input class="qe-title" type="text" placeholder="New To-Do" enterkeyhint="done" autocomplete="off" autocapitalize="sentences">${micBtn()}</div>
       <textarea class="qe-notes" rows="2" placeholder="Notes"></textarea>
       <div class="qe-preview"></div>
-      <div class="hint">Type dates and tags in the title: “tomorrow”, “friday”, “tonight”, “in 3 days”, “by 15 jan”, “#home”. Several jobs at once: “tomorrow complete cargo plan and BWRB”.</div></div>`,
+      <div class="hint">${SpeechRec ? 'Tap the microphone and say it, or type it. ' : ''}Type dates and tags in the title: “tomorrow”, “friday”, “tonight”, “in 3 days”, “by 15 jan”, “#home”. Several jobs at once: “tomorrow complete cargo plan and BWRB”.</div></div>`,
     mount: (el, sh) => {
       const ti = el.querySelector('.qe-title');
       const no = el.querySelector('.qe-notes');
       const pv = el.querySelector('.qe-preview');
       ti.focus();
+      // The microphone dictates into the title, or into the notes when you were in them.
+      let target = ti;
+      ti.addEventListener('focus', () => { target = ti; });
+      no.addEventListener('focus', () => { target = no; });
+      const mic = el.querySelector('.mic-btn');
+      if (mic) {
+        mic.addEventListener('pointerdown', (e) => e.preventDefault());
+        mic.addEventListener('click', (e) => { e.stopPropagation(); dictate(target, mic); });
+      }
       const preview = () => {
         const { f, p, titles, split } = build(ti.value, no.value);
         const chips = [`<span class="m-list">${icon('list')}${esc(destinationLabel(f))}</span>`];

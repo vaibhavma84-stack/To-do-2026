@@ -552,3 +552,6 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .sg-key .sg-cell { width: 14px; height: 14px; }
 .rday .small { font-size: 11px; }
 .sof-st { padding: 10px 14px; font-size: 13px; color: var(--text2); border-top: 1px solid var(--line); }
+.mic-btn { flex: none; color: var(--accent, #0e7c86); }
+.mic-btn.on { color: #fff; background: var(--red); border-radius: 50%; animation: micpulse 1.2s ease-in-out infinite; }
+@keyframes micpulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--red) 25%, transparent); } }
