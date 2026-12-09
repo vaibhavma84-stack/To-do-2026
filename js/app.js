@@ -7,9 +7,9 @@ import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
 import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from './importer.js';
 import { readXlsx, isXlsx } from './xlsx.js';
-import { parseSOF, sortSOF, lopReport, DOC_TYPES, PERMIT_TYPES, PERMIT_FULL, parsePermit, permitTitle as permitTitleOf, stationOps, mooringOps } from './sof.js';
+import { parseSOF, sortSOF, lopReport, DOC_TYPES, docTypeOf, groupPages, PERMIT_TYPES, PERMIT_FULL, parsePermit, permitTitle as permitTitleOf, stationOps, mooringOps } from './sof.js';
 import { dayReport, reportFor, slotRanges, hm } from './rest.js';
-import { addPhoto, deletePhoto, photoURL, showPhotos, cleanUp, exportPhotos, importPhotos } from './photos.js';
+import { addPhoto, getPhoto, deletePhoto, photoURL, showPhotos, cleanUp, exportPhotos, importPhotos } from './photos.js';
 import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry, stayLabel, callState } from './portlog.js';
 
 // ---------- setup ----------
@@ -69,6 +69,7 @@ const ICONS = {
   notes: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 19h4"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  photo: '<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M20 16l-5-5-8 8"/>',
   checklist: '<path d="m3 6 2 2 3-3M3 13l2 2 3-3M12 7h9M12 14h9M12 20h9"/>',
   area: '<path d="m12 2.5 8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5z"/><path d="m3.5 7.25 8.5 4.75 8.5-4.75M12 12v9.5"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
@@ -1373,7 +1374,9 @@ function docsSection(e) {
   const docs = (e.docs || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   return `<h2 class="section">Documents</h2>
     <div class="card">${docs.map((d) => `<button type="button" class="srow" data-act="docOpen" data-log="${e.id}" data-id="${d.id}">${icon('notes', d.type === 'lop' ? 'red' : 'c-portlog')}<span>${esc(DOC_TYPES[d.type] || 'Document')}${d.subject ? `: ${esc(d.subject)}` : ''}<br><span class="muted small">${[d.date && D.shortDate(d.date, store.today()), d.photos?.length && plural(d.photos.length, 'page')].filter(Boolean).map(esc).join(' · ')}</span></span>${icon('chevron', 'chev')}</button>`).join('')}
-      <button type="button" class="srow" data-act="docOpen" data-log="${e.id}">${icon('camera', 'c-portlog')}<span>Scan a document</span></button></div>`;
+      <button type="button" class="srow" data-act="cargoDocs" data-log="${e.id}">${icon('photo', 'c-portlog')}<span>Scan cargo documents (full set)<br><span class="muted small">Photos of all the pages: the app makes the list</span></span></button>
+      <button type="button" class="srow" data-act="docOpen" data-log="${e.id}">${icon('camera', 'c-portlog')}<span>Scan one document</span></button>
+      ${docs.length ? `<button type="button" class="srow" data-act="docList" data-log="${e.id}">${icon('share', 'c-portlog')}<span>Share the list of documents</span></button>` : ''}</div>`;
 }
 
 // Add Statement of Facts entries from scanned or typed text.
@@ -1382,11 +1385,13 @@ function openSOFAdd(lid) {
   if (!e) return;
   const start = e.arrival || store.today();
   let entries = [];
+  let pages = 0;
   openSheet({
     cls: 'editor',
     html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">Statement of Facts</span><button type="button" class="text-btn strong" data-x="add">Add</button></div>
-      ${BRIDGE?.scanText ? `<div class="p-quick"><button type="button" class="p-qbtn" data-x="scan">${icon('camera')}<span>Take a photo of the Statement of Facts</span></button></div>` : ''}
-      <p class="hint">${BRIDGE?.scanText ? 'The app reads the times from the photo (one page at a time). Or ' : ''}${ANDROID
+      ${BRIDGE?.scanText ? `<div class="p-quick"><button type="button" class="p-qbtn" data-x="scan">${icon('camera')}<span class="sof-cam">Take photos</span></button>${BRIDGE.scanMany ? `<button type="button" class="p-qbtn" data-x="scanMany">${icon('photo')}<span>Choose photos</span></button>` : ''}</div>
+      <p class="hint sof-pages" hidden></p>` : ''}
+      <p class="hint">${BRIDGE?.scanText ? 'Take a photo of each page, or choose all the pages from the gallery: the app reads the times from them, in order.' : ANDROID
         ? 'Open <b>Google Lens</b> (or the camera) on the Statement of Facts, tap <b>Text</b>, then <b>Select all</b> and <b>Copy</b>, and paste it into the box. If your keyboard has a <b>Scan text</b> button, you can use that instead.'
         : 'Tap the box, then tap <b>Scan Text</b> (or touch and hold the box and choose Scan Text) and point the camera at the Statement of Facts.'} Or type one line per event, e.g. “0642 Pilot on board”. A date on its own line applies to the lines after it.</p>
       <textarea class="in-field sof-in" rows="8" placeholder="08/12/2026&#10;0600 EOSP&#10;0642 Pilot on board&#10;0730 All fast" data-nocaps="1"></textarea>
@@ -1406,16 +1411,23 @@ function openSOFAdd(lid) {
         const b = ev.target.closest('[data-x]');
         if (!b) return;
         if (b.dataset.x === 'cancel') return sh.close();
-        if (b.dataset.x === 'scan') {
+        if (b.dataset.x === 'scan' || b.dataset.x === 'scanMany') {
+          const many = b.dataset.x === 'scanMany';
           window.__scan = (kind, text) => {
             window.__scan = null;
             if (kind !== 'text') return toast(kind === 'error' ? 'Could not read the photo. Try again in good light.' : 'No photo taken');
+            const before = entries.length;
             ta.value = ta.value.trim() ? `${ta.value.trim()}\n${text}` : text;
             autosize(ta);
             show();
-            if (!entries.length) toast('No times found in the photo');
+            pages += many ? 0 : 1;
+            const found = entries.length - before;
+            const note = el.querySelector('.sof-pages');
+            note.hidden = false;
+            note.innerHTML = `${many ? 'Photos read' : `${plural(pages, 'page')} read`}: <b>${plural(entries.length, 'entry', 'entries')}</b> found${found ? '' : ' (none on the last one)'}. ${many ? 'Check' : 'Tap <b>Next page</b> for the next one, or check'} the list, then <b>Add</b>.`;
+            if (!many) el.querySelector('.sof-cam').textContent = 'Next page';
           };
-          BRIDGE.scanText();
+          if (many) BRIDGE.scanMany(); else BRIDGE.scanText();
           return;
         }
         if (!entries.length) return toast('No entries with times found');
@@ -1515,6 +1527,93 @@ function openDoc(lid, did = null) {
       });
     },
   });
+}
+
+// A full set of cargo documents: photos of every page, in order. In the Android app each
+// page is read and sorted by its heading (Bill of Lading, Certificate of Quality...);
+// pages without a heading go with the document before them. Check, then save.
+function openCargoDocs(lid) {
+  const e = store.logEntry(lid);
+  if (!e) return;
+  const canRead = !!BRIDGE?.readText;
+  let pages = []; // { photo, type: null | key, reading }
+  let saved = false;
+  const typeSelect = (p, i) => `<select class="cd-type" data-i="${i}">${i ? `<option value="" ${p.type ? '' : 'selected'}>Same document as above</option>` : ''}${Object.entries(DOC_TYPES).map(([k, v]) => `<option value="${k}" ${p.type === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+  const summary = () => {
+    const docs = groupPages(pages.filter((p) => !p.reading));
+    return docs.length ? `<h2 class="section">Documents found (${docs.length})</h2><div class="card">${docs.map((d, i) => `<div class="srow"><span>${i + 1}. ${esc(DOC_TYPES[d.type])}</span><span class="f-val">${plural(d.photos.length, 'page')}</span></div>`).join('')}</div>` : '';
+  };
+  const reading = () => pages.filter((p) => p.reading).length;
+  const html = () => `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">Cargo Documents</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
+    <p class="hint">${canRead ? 'Add photos of every page, in order (take them one by one, or choose them all from the gallery). The app reads each page and makes the list. Check the type of each page, then Save.' : 'Add photos of every page, in order, then choose the type of the first page of each document.'}</p>
+    <div class="cd-add">${photoStrip([], { add: true })}</div>
+    <p class="hint cd-status">${reading() ? `Reading page ${pages.length - reading() + 1} of ${pages.length}…` : pages.length ? plural(pages.length, 'page') : ''}</p>
+    ${pages.length ? `<h2 class="section">Pages</h2><div class="card">${pages.map((p, i) => `<div class="srow cd-page"><button type="button" class="ph" data-photo="${p.photo}"><img data-photo-src="${p.photo}" alt=""></button><span class="cd-n">${i + 1}</span>${p.reading ? '<span class="muted">Reading…</span>' : typeSelect(p, i)}</div>`).join('')}</div>` : ''}
+    ${summary()}`;
+  const toB64 = (blob) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => res(''); r.readAsDataURL(blob); });
+  const readPage = (id) => new Promise(async (res) => {
+    const ph = await getPhoto(id).catch(() => null);
+    const b64 = ph?.full ? await toB64(ph.full) : '';
+    if (!b64) return res('');
+    const prev = window.__ocr;
+    window.__ocr = (pid, kind, text) => { if (pid !== id) return prev?.(pid, kind, text); window.__ocr = prev; res(kind === 'text' ? text : ''); };
+    BRIDGE.readText(id, b64);
+  });
+  openSheet({
+    cls: 'editor',
+    html: html(),
+    onClose: () => { if (!saved) dropUnused(pages.map((p) => p.photo)); },
+    mount: (el, sh) => {
+      const redraw = () => { sh.refresh(html()); showPhotos(el); };
+      showPhotos(el);
+      el.addEventListener('change', async (ev) => {
+        if (ev.target.matches('.cd-type')) {
+          pages[Number(ev.target.dataset.i)].type = ev.target.value || null;
+          return redraw();
+        }
+        if (!ev.target.matches('[data-photo-add]')) return;
+        const ids = await savePicked(ev.target);
+        const fresh = ids.map((photo) => ({ photo, type: null, reading: canRead }));
+        if (!canRead && !pages.length && fresh[0]) fresh[0].type = 'other';
+        pages = [...pages, ...fresh];
+        redraw();
+        if (!canRead) return;
+        for (const p of fresh) {
+          const text = await readPage(p.photo);
+          p.type = docTypeOf(text);
+          p.reading = false;
+          if (sh.closed) return;
+          redraw();
+        }
+      });
+      el.addEventListener('click', (ev) => {
+        const ph = ev.target.closest('[data-photo]');
+        if (ph) {
+          const pid = ph.dataset.photo;
+          return viewPhoto(pid, () => { pages = pages.filter((x) => x.photo !== pid); dropUnused([pid]); redraw(); });
+        }
+        const b = ev.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x === 'cancel') return sh.close();
+        if (reading()) return toast('Still reading the pages…');
+        if (!pages.length) return toast('Add photos of the pages first');
+        const docs = groupPages(pages);
+        saved = true;
+        sh.close();
+        store.batch(() => docs.forEach((d) => store.saveDoc(lid, { type: d.type, date: e.arrival || store.today(), photos: d.photos })));
+        toast(`${plural(docs.length, 'document')} added`);
+      });
+    },
+  });
+}
+
+// "Cargo documents, Antwerp, 8 Dec 2026: 1. Bill of Lading (3 pages)..."
+function docListText(e) {
+  const docs = (e.docs || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const when = e.arrival ? D.parse(e.arrival).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  return [`Documents${e.port ? ` – ${e.port}` : ''}${when ? `, ${when}` : ''}`, '',
+    ...docs.map((d, i) => `${i + 1}. ${DOC_TYPES[d.type] || 'Document'}${d.subject ? `: ${d.subject}` : ''}${d.photos?.length ? ` (${plural(d.photos.length, 'page')})` : ''}`),
+    '', `Total: ${plural(docs.length, 'document')}`].join('\n');
 }
 
 function dropUnused(ids) {
@@ -2769,6 +2868,13 @@ const actions = {
   },
   sofEdit: (b) => openSOFEdit(b.dataset.log, b.dataset.id),
   docOpen: (b) => openDoc(b.dataset.log, b.dataset.id || null),
+  cargoDocs: (b) => openCargoDocs(b.dataset.log),
+  docList: async (b) => {
+    const text = docListText(store.logEntry(b.dataset.log));
+    if (BRIDGE?.shareText) return BRIDGE.shareText(text);
+    try { if (navigator.share) { await navigator.share({ text }); return; } } catch (err) { if (err.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(text); toast('List copied. Paste it anywhere.'); } catch { shareFile(text, `documents-${store.today()}.txt`, 'text/plain'); }
+  },
   lopYear: (b) => { S.lopYear = b.dataset.y || null; render(); },
   lopExport: () => {
     const r = lopReport(data().portLog);

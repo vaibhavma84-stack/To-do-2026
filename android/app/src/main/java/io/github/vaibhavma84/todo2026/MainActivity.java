@@ -7,6 +7,8 @@ import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -51,6 +53,7 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 1;
     private static final int REQ_MIC = 2;
     private static final int REQ_SCAN = 3;
+    private static final int REQ_SCAN_MANY = 4;
 
     private WebView web;
     private WebViewAssetLoader assets;
@@ -165,6 +168,7 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == REQ_SCAN) { scanDone(result, data); return; }
+        if (request == REQ_SCAN_MANY) { scanManyDone(result, data); return; }
         if (request != REQ_FILE || fileCallback == null) return;
         Uri[] picked = null;
         if (result == RESULT_OK) {
@@ -218,6 +222,48 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             sendScan("error", "");
         }
+    }
+
+    /** Several photos from the gallery (the pages of a Statement of Facts), read in order. */
+    private void startScanMany() {
+        Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("image/*");
+        pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try { startActivityForResult(Intent.createChooser(pick, "Choose the pages"), REQ_SCAN_MANY); }
+        catch (ActivityNotFoundException e) { sendScan("error", ""); }
+    }
+
+    private void scanManyDone(int result, Intent data) {
+        ArrayList<Uri> pages = new ArrayList<>();
+        if (result == RESULT_OK && data != null) {
+            ClipData clip = data.getClipData();
+            if (clip != null) for (int i = 0; i < clip.getItemCount(); i++) pages.add(clip.getItemAt(i).getUri());
+            else if (data.getData() != null) pages.add(data.getData());
+        }
+        if (pages.isEmpty()) { sendScan("cancel", ""); return; }
+        readPages(pages, 0, new StringBuilder(), 0);
+    }
+
+    private void readPages(ArrayList<Uri> pages, int i, StringBuilder text, int failed) {
+        if (i >= pages.size()) {
+            if (failed == pages.size()) sendScan("error", "");
+            else sendScan("text", text.toString());
+            return;
+        }
+        try {
+            InputImage image = InputImage.fromFilePath(this, pages.get(i));
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image)
+                    .addOnSuccessListener(t -> { text.append(t.getText()).append('\n'); readPages(pages, i + 1, text, failed); })
+                    .addOnFailureListener(e -> readPages(pages, i + 1, text, failed + 1));
+        } catch (Exception e) {
+            readPages(pages, i + 1, text, failed + 1);
+        }
+    }
+
+    private void sendOcr(String id, String kind, String text) {
+        String js = "window.__ocr && window.__ocr(" + JSONObject.quote(id) + "," + JSONObject.quote(kind) + "," + JSONObject.quote(text) + ")";
+        runOnUiThread(() -> web.evaluateJavascript(js, null));
     }
 
     private void sendScan(String kind, String text) {
@@ -309,6 +355,27 @@ public class MainActivity extends Activity {
             runOnUiThread(MainActivity.this::startScan);
         }
 
+        /** Reads the text in an image the page already has; the page gets window.__ocr(id, kind, text). */
+        @JavascriptInterface
+        public void readText(String id, String base64) {
+            try {
+                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                Bitmap bm = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bm == null) { sendOcr(id, "error", ""); return; }
+                TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(InputImage.fromBitmap(bm, 0))
+                        .addOnSuccessListener(t -> sendOcr(id, "text", t.getText()))
+                        .addOnFailureListener(e -> sendOcr(id, "error", ""));
+            } catch (Exception e) {
+                sendOcr(id, "error", "");
+            }
+        }
+
+        /** Chooses several photos and reads them all, in order. */
+        @JavascriptInterface
+        public void scanMany() {
+            runOnUiThread(MainActivity.this::startScanMany);
+        }
+
         @JavascriptInterface
         public void stopSpeech() {
             runOnUiThread(() -> { if (speech != null) speech.stopListening(); });
@@ -337,6 +404,16 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return false;
             }
+        }
+
+        /** Hands text to another app (WhatsApp, Gmail...). */
+        @JavascriptInterface
+        public void shareText(String text) {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            Intent chooser = Intent.createChooser(send, "Share");
+            runOnUiThread(() -> { try { startActivity(chooser); } catch (ActivityNotFoundException ignored) { } });
         }
 
         /** Hands a file to another app: Drive, Gmail, WhatsApp, Calendar... */

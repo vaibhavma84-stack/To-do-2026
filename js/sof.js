@@ -4,8 +4,59 @@ import { parseDate } from './importer.js';
 
 export const DOC_TYPES = {
   sof: 'Statement of Facts', nor: 'Notice of Readiness', lop: 'Letter of Protest', bl: 'Bill of Lading',
-  manifest: 'Cargo Manifest', ullage: 'Ullage Report', draft: 'Draft Survey', other: 'Other',
+  manifest: 'Cargo Manifest', ullage: 'Ullage Report', draft: 'Draft Survey',
+  mates: "Mate's Receipt", quality: 'Certificate of Quality', quantity: 'Certificate of Quantity',
+  origin: 'Certificate of Origin', timesheet: 'Time Sheet', tankcert: 'Tank Inspection Certificate',
+  samples: 'Sample Receipt', msds: 'Safety Data Sheet (MSDS)', cargodecl: 'Cargo Declaration',
+  loi: 'Letter of Indemnity', receipt: 'Receipt of Documents', other: 'Other',
 };
+
+// The heading words of each document, to sort the pages of a scanned set of cargo documents.
+const DOC_WORDS = [
+  ['lop', /letter\s+of\s+protest|note\s+of\s+protest/i],
+  ['nor', /notice\s+of\s+readiness|\bN\.?O\.?R\.?\b(?=.*tender)/i],
+  ['sof', /statement\s+of\s+facts?/i],
+  ['timesheet', /time\s*sheet|laytime\s+(?:statement|calculation)/i],
+  ['receipt', /receipt\s+(?:of|for)\s+(?:the\s+)?(?:ship'?s?\s+|cargo\s+)?documents|documents?\s+receipt/i],
+  ['mates', /mate'?s'?\s+receipt/i],
+  ['bl', /bill\s+of\s+lading|\bB\s?\/\s?L\b/i],
+  ['manifest', /\bmanifest\b/i],
+  ['quality', /certificate\s+of\s+(?:quality|analysis)|quality\s+certificate|analysis\s+certificate/i],
+  ['quantity', /certificate\s+of\s+quantity|quantity\s+certificate/i],
+  ['origin', /certificate\s+of\s+origin/i],
+  ['tankcert', /tank\s+(?:inspection|cleanliness|dryness)|dry\s+(?:tank\s+)?certificate|gas\s*free\s+certificate|tanks?\s+suitab/i],
+  ['samples', /receipt\s+(?:of|for)\s+samples?|samples?\s+receipt/i],
+  ['msds', /safety\s+data\s+sheet|\bM?SDS\b/i],
+  ['cargodecl', /cargo\s+(?:declaration|information)|shipper'?s'?\s+declaration/i],
+  ['loi', /letter\s+of\s+indemnity/i],
+  ['ullage', /ullage|on[\s-]*board\s+quantity|\bOBQ\b|\bROB\b|vessel'?s?\s+(?:arrival|departure|loaded|discharged)?\s*(?:quantity|figures)/i],
+  ['draft', /draft\s+survey|draught\s+survey/i],
+];
+
+// The type of a document page from its text: the heading named first in the top part of
+// the page. null when none is found (a following page of the document before it).
+export function docTypeOf(text) {
+  const top = String(text || '').slice(0, 600);
+  let best = null;
+  for (const [type, re] of DOC_WORDS) {
+    const m = re.exec(top);
+    if (m && (!best || m.index < best.at)) best = { type, at: m.index };
+  }
+  return best ? best.type : null;
+}
+
+// Pages in order, each { photo, type } (type null: goes with the page before), into
+// documents: one per run of pages of the same type.
+export function groupPages(pages) {
+  const docs = [];
+  for (const p of pages) {
+    const type = p.type || docs[docs.length - 1]?.type || 'other';
+    const last = docs[docs.length - 1];
+    if (last && last.type === type && !p.newDoc) last.photos.push(p.photo);
+    else docs.push({ type, photos: [p.photo] });
+  }
+  return docs;
+}
 
 // "08/12/2026 06:42 All fast", "0642 Pilot on board", "06:42 hrs - Commenced loading",
 // "8 Dec 1530 Hoses connected", "All fast ........ 0642 hrs 08-12-26".

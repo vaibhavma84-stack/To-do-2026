@@ -310,7 +310,11 @@ Check what was filled in, then **Save**.
 - **Work & Rest:** the signed and closed times each count as half an hour of work for the Chief Officer and show as **P**. The app tells you (in red) if you were resting at that time.
 - **Export** gives the log as a spreadsheet: number, type, work, signed and closed date and time.
 
-In the Android app, **Take a photo of the Statement of Facts** reads the SOF times the same way.
+In the Android app, the Statement of Facts can be read from photos too: **Take photos** (one page after another, **Next page**) or **Choose photos** (all the pages at once from the gallery).
+
+## Cargo documents (full set)
+
+Port call → Documents → **Scan cargo documents (full set)**. Add photos of every page, in order. The Android app reads the heading of each page and makes the list: Bill of Lading, Mate's Receipt, Cargo Manifest, Certificates of Quality / Quantity / Origin, Ullage Report, Time Sheet, NOR, Tank Inspection Certificate, Sample Receipt, MSDS and so on. Pages without a heading go with the document before them. Check the type shown for each page, then **Save**: each document is kept in the port call with its pages. **Share the list of documents** sends the list (e.g. on WhatsApp or by email).
 
 ## Drills
 
