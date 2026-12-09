@@ -630,7 +630,7 @@ function backupDue() {
 function backupHint() {
   const due = backupDue();
   if (!due) return '';
-  return `<div class="install backup-due"><div>${icon('download')}</div><div><b>Time to back up</b><br>${due.last ? `Last backup ${due.days} days ago.` : 'No backup made on this phone yet.'} Everything is kept only on this phone. Save a backup to Google Drive or email it.<div class="bd-btns"><button type="button" class="text-btn strong" data-act="export">Back up now</button><button type="button" class="text-btn" data-act="backupLater">Later</button></div></div></div>`;
+  return `<div class="install backup-due"><div>${icon('download')}</div><div><b>Time to back up</b><br>${due.last ? `Last backup ${due.days} days ago.` : 'No backup made on this phone yet.'} Everything is kept only on this phone. ${ANDROID ? 'Save a backup on the phone (it goes to Downloads).' : 'Save a backup to Files or iCloud Drive.'}<div class="bd-btns"><button type="button" class="text-btn strong" data-act="export">Back up now</button><button type="button" class="text-btn" data-act="backupLater">Later</button></div></div></div>`;
 }
 
 function installHint() {
@@ -2153,9 +2153,9 @@ function trashItem(kind, id) {
 
 // Hand a file to the iPhone share sheet (Save to Files, Calendar, ...), or download it.
 // Returns false if the person cancelled.
-async function shareFile(text, name, type) {
+async function shareFile(text, name, type, { save = false } = {}) {
   const blob = new Blob([text], { type });
-  try {
+  if (!save) try {
     const file = new File([blob], name, { type });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], title: name });
@@ -2187,11 +2187,15 @@ function exportBackup() {
     cls: 'picker',
     html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">Export</span><button type="button" class="text-btn strong" data-x="go">Export</button></div>
       <p class="hint">Choose what to put in the backup file. Restoring a file with only some parts replaces just those parts on the other phone.</p>
+      ${ANDROID ? `<div class="segmented small bk-where"><button type="button" class="on" data-where="save">Save on this phone</button><button type="button" data-where="share">Send (Drive, email…)</button></div>` : ''}
       <div class="card lcard">${Object.entries(BACKUP_PARTS).map(([k, p]) => `<label class="lf"><span class="lf-label">${esc(p.label)}<br><span class="muted small">${esc([p.note, counts[k]].filter(Boolean).join(' · '))}</span></span><input type="checkbox" data-part="${k}" checked></label>`).join('')}</div>`,
     mount: (el, sh) => el.addEventListener('click', async (ev) => {
+      const w = ev.target.closest('[data-where]');
+      if (w) { el.querySelectorAll('[data-where]').forEach((x) => x.classList.toggle('on', x === w)); return; }
       const b = ev.target.closest('[data-x]');
       if (!b) return;
       if (b.dataset.x === 'cancel') return sh.close();
+      const save = el.querySelector('[data-where="save"].on') !== null;
       const parts = [...el.querySelectorAll('[data-part]:checked')].map((x) => x.dataset.part);
       if (!parts.length) return toast('Choose at least one part');
       sh.close();
@@ -2203,8 +2207,10 @@ function exportBackup() {
         photos = await exportPhotos(ids).catch(() => ({}));
       }
       const name = out.parts ? `todo-2026-${out.parts.join('-')}-${store.today()}.json` : `todo-2026-backup-${store.today()}.json`;
-      const sent = await shareFile(JSON.stringify({ ...out, photos }), name, 'application/json');
-      if (sent && !out.parts) { store.setSetting('lastBackup', store.today()); toast('Backup saved'); }
+      const sent = await shareFile(JSON.stringify({ ...out, photos }), name, 'application/json', { save });
+      if (sent && !out.parts) store.setSetting('lastBackup', store.today());
+      if (sent && save) toast(`Saved in Downloads: ${name}`);
+      else if (sent && !out.parts) toast('Backup saved');
     }),
   });
 }

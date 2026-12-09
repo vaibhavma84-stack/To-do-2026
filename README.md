@@ -224,6 +224,9 @@ Google Drive). Choose what goes in it: **To-dos and lists**, **Checklists**, **P
 (with SOFs, documents, LOPs and photos) and **Crew and work & rest hours**. All ticked makes a
 full backup; **Restore from a backup file** then replaces everything on the phone.
 
+On Android, the Export sheet offers **Save on this phone** (the file goes straight to the
+Downloads folder; on a Samsung, My Files → Downloads) or **Send** (Drive, email, WhatsApp).
+
 Once a week the main screen reminds you to back up: when the last full backup is more than 7
 days old, a banner offers **Back up now** (or **Later**, to hide it until tomorrow). Settings
 shows the date of the last full backup.

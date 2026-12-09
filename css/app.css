@@ -558,3 +558,4 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .backup-due { background: color-mix(in srgb, var(--red) 10%, var(--card)); }
 .backup-due .ic { color: var(--red); }
 .bd-btns { display: flex; gap: 18px; margin-top: 6px; }
+.bk-where { margin: 0 0 10px; }
