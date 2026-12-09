@@ -809,6 +809,27 @@ export class Store {
 
   // Fill an entry from the last visit: port set-up carries over, and last time's
   // observed density becomes this time's pre-arrival figure.
+  // The port call before this one (any port), by date.
+  lastCall(excludeId = null) {
+    return this.data.portLog
+      .filter((e) => e.id !== excludeId && (e.arrival || e.departure))
+      .sort((a, b) => (b.arrival || b.departure).localeCompare(a.arrival || a.departure) || b.createdAt - a.createdAt)[0] || null;
+  }
+
+  // Fill a new port call from the last one, at whatever port: the cargo and how it was
+  // worked carry over; the terminal, side, manifold connection and densities don't.
+  copyLastCall(id) {
+    const e = this.logEntry(id);
+    const last = e && this.lastCall(id);
+    if (!last) return null;
+    const patch = {};
+    for (const k of ['operation', 'cargo', 'cargoUnit', 'manifolds', 'rate', 'rateUnit', 'pumps', 'booster', 'heater', 'cargoTemp']) {
+      patch[k] = Array.isArray(last[k]) ? [...last[k]] : last[k];
+    }
+    this.updateLog(id, patch);
+    return last;
+  }
+
   copyLastVisit(id) {
     const e = this.logEntry(id);
     const last = e && this.lastVisit(e.port, id);

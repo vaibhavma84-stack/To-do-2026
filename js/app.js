@@ -605,7 +605,7 @@ function homeView() {
     lists += `<a class="arow" data-go="area/${a.id}">${icon('area', 'c-area')}<span>${esc(a.title)}</span></a>`;
     lists += projectZone(projects.filter((p) => p.areaId === a.id), 'home', { areaId: a.id });
   }
-  return `<header class="home-top"><button type="button" class="search-pill" data-act="search">${icon('search')}<span>Quick Find</span></button><button type="button" class="icon-btn" data-go="settings" aria-label="Settings">${icon('sliders')}</button></header>
+  return `<header class="home-top"><button type="button" class="search-pill" data-act="search">${icon('search')}<span>Quick Find</span></button><button type="button" class="icon-btn ${d.settings.theme === 'night' ? 'night-on' : ''}" data-act="nightToggle" aria-label="Night mode">${icon('moon')}</button><button type="button" class="icon-btn" data-go="settings" aria-label="Settings">${icon('sliders')}</button></header>
     ${installHint()}
     ${backupHint()}
     ${store.saveError ? '<div class="warn">Your changes could not be saved on this phone. Free some storage, then try again.</div>' : ''}
@@ -1468,7 +1468,10 @@ function openLog(id) {
       const diffBox = el.querySelector('.density-diff');
       const showCopy = () => {
         const last = store.lastVisit(e().port, lid);
-        copyBox.innerHTML = last ? `<button type="button" class="copy-last" data-l="copy">${icon('copy')}<span>Copy from last visit${last.arrival ? ` (${esc(D.shortDate(last.arrival, store.today()))})` : ''}</span></button>` : '';
+        const prev = store.lastCall(lid);
+        const when = (x) => (x.arrival ? ` (${esc(D.shortDate(x.arrival, store.today()))})` : '');
+        copyBox.innerHTML = (last ? `<button type="button" class="copy-last" data-l="copy">${icon('copy')}<span>Copy from last visit to ${esc(last.port)}${when(last)}</span></button>` : '')
+          + (prev && prev !== last ? `<button type="button" class="copy-last" data-l="copycall">${icon('copy')}<span>Copy cargo from last port call: ${esc(prev.port || 'port call')}${when(prev)}</span></button>` : '');
       };
       const showDiff = () => {
         const a = parseFloat(e().densityExpected);
@@ -1517,6 +1520,9 @@ function openLog(id) {
         else if (b.dataset.l === 'copy') {
           const last = store.copyLastVisit(lid);
           if (last) { sh.refresh(logFormHTML(e())); toast('Copied from your last visit. Check what changed.'); }
+        } else if (b.dataset.l === 'copycall') {
+          const last = store.copyLastCall(lid);
+          if (last) { sh.refresh(logFormHTML(e())); toast(`Cargo, operation, manifolds and pumps copied from ${last.port || 'the last port call'}. Check what changed.`); }
         } else if (b.dataset.l === 'close') sh.close();
         else if (b.dataset.l === 'menu') {
           actionSheet(e().port || 'Port Log entry', [
@@ -1574,7 +1580,8 @@ function settingsView() {
   const d = data();
   return topbar() + `<h1 class="vtitle">${icon('sliders', 'c-muted')}<span>Settings</span></h1>
     <h2 class="section">Appearance</h2>
-    <div class="segmented">${seg('system', 'Automatic')}${seg('light', 'Light')}${seg('dark', 'Dark')}</div>
+    <div class="segmented">${seg('system', 'Automatic')}${seg('light', 'Light')}${seg('dark', 'Dark')}${seg('night', 'Night')}</div>
+    <p class="hint">Night is dim red on black, for the bridge at night. The moon button on the main screen switches it on and off.</p>
     <h2 class="section">Morning Briefing</h2>
     <div class="card"><button type="button" class="srow" data-act="briefingAuto">${icon('sunrise', 'c-briefing')}<span>Open it first thing each morning</span><span class="f-val muted">${d.settings.briefingOnOpen === false ? 'Off' : 'On'}</span></button></div>
     <p class="hint">The first time you open the app each day, before noon, it starts on the Morning Briefing.</p>
@@ -1668,8 +1675,13 @@ function updateBadge() {
 
 function applyTheme() {
   const t = data().settings.theme;
-  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  if (t === 'light' || t === 'dark' || t === 'night') document.documentElement.dataset.theme = t;
   else delete document.documentElement.dataset.theme;
+  // The phone's status bar goes black at night.
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+    if (!m.dataset.day) m.dataset.day = m.content;
+    m.content = t === 'night' ? '#000000' : m.dataset.day;
+  });
 }
 
 store.subscribe(render);
@@ -2467,6 +2479,12 @@ const actions = {
   trashItem: (b) => trashItem(b.dataset.kind, b.dataset.id),
   emptyTrash: () => confirmSheet('Delete everything in the Trash for good?', 'Empty Trash', () => store.emptyTrash()),
   dismissInstall: () => store.setSetting('installHintDismissed', true),
+  nightToggle: () => {
+    const s = data().settings;
+    if (s.theme === 'night') store.setSetting('theme', s.themeBeforeNight || 'system');
+    else { store.setSetting('themeBeforeNight', s.theme || 'system'); store.setSetting('theme', 'night'); }
+    applyTheme();
+  },
   backupLater: () => store.setSetting('backupSnoozed', store.today()),
   installApp: async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; render(); },
   theme: (b) => { store.setSetting('theme', b.dataset.v); applyTheme(); },

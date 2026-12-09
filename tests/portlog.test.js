@@ -224,3 +224,20 @@ test('search finds Statement of Facts entries and documents, by phrase or every 
   assert.equal(V.search(s.data, 'lop').docs.length, 1);
   assert.equal(V.search(s.data, 'protest discharge').docs[0].subject, 'Slow discharge rate');
 });
+
+test('a new port call can copy the cargo from the last port call, at any port', () => {
+  const s = make();
+  s.addLog({ port: 'Antwerp', arrival: '2026-11-01', operation: 'load', cargo: 'Propane', manifolds: ['L1'], pumps: 'No.1', terminal: 'X', side: 'port', densityObserved: '1.02' });
+  s.addLog({ port: 'Ras Tanura', arrival: '2026-11-20', operation: 'discharge', cargo: 'Butane', manifolds: ['L2', 'V2'], pumps: 'No.2 & 3', booster: true, terminal: 'RT', side: 'stbd', densityObserved: '1.01' });
+  const n = s.addLog({ port: 'Immingham', arrival: '2026-12-10' });
+  assert.equal(s.lastCall(n.id).port, 'Ras Tanura');
+  s.copyLastCall(n.id);
+  const e = s.logEntry(n.id);
+  assert.equal(e.port, 'Immingham');
+  assert.equal(e.cargo, 'Butane');
+  assert.deepEqual(e.manifolds, ['L2', 'V2']);
+  assert.equal(e.booster, true);
+  assert.equal(e.terminal, '');
+  assert.equal(e.side, '');
+  assert.equal(e.densityExpected, '');
+});

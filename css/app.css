@@ -38,7 +38,7 @@
     color-scheme: dark;
   }
 }
-:root[data-theme="dark"] {
+:root[data-theme="dark"], :root[data-theme="night"] {
   --bg: #141619; --bg2: #1c1f23; --card: #1d2024; --text: #eceef1; --text2: #9aa2ae; --text3: #636b77;
   --line: #2a2e34; --accent: #22a6b0; --accent-soft: rgba(34, 166, 176, 0.18); --check: #5a616b;
   --sheet: #1b1e22; --backdrop: rgba(0, 0, 0, 0.55); --shadow: 0 8px 24px rgba(0, 0, 0, 0.5); --c-area: #9aa2ae;
@@ -561,3 +561,9 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .bk-where { margin: 0 0 10px; }
 .credit { text-align: center; font-size: 12px; color: var(--text3); margin: 28px 0 90px; letter-spacing: 0.02em; }
 .sr-head { margin: 18px 14px 4px; font-size: 13px; }
+
+/* Night mode for the bridge: the dark colours, all turned dim red, photos too. A filter on
+   the root element keeps fixed parts (the + button, sheets) where they are. */
+:root[data-theme="night"] { --bg: #000; --bg2: #050505; --card: #0b0b0b; --sheet: #070707; filter: grayscale(1) sepia(1) saturate(9) hue-rotate(-48deg) brightness(0.62); }
+.night-on { color: var(--red); }
+.log-copy .copy-last + .copy-last { margin-top: 6px; }

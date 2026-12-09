@@ -131,6 +131,9 @@ Each port call has:
 - **Water density:** pre-arrival and observed, with the difference worked out
 - **Notes**
 
+For any new port call, **Copy cargo from last port call** fills in the operation, cargo,
+manifolds in use, rate, pumps, booster, heater and cargo temperature from the port call before
+(the terminal, side, connection and densities are left for this port).
 For a port you've logged before, **Copy from last visit** fills in the set-up, and last
 time's observed density becomes this visit's pre-arrival figure.
 
@@ -207,6 +210,11 @@ repeat by date.
 
 Importing a newer list updates the jobs already here instead of adding them twice. A job you
 have already closed here isn't brought back by an older list.
+
+### Night mode
+
+The moon button on the main screen turns the whole app dim red on black, for the bridge at
+night; tap it again to go back. It's also under Settings → Appearance → Night.
 
 ### Always-capitalised words
 
