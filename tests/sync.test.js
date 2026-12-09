@@ -84,3 +84,57 @@ test('the built-in checklists of two new phones are not doubled', () => {
   assert.equal(a.data.templates.length, n);
   assert.equal(r.added, 0);
 });
+
+test('the same port call changed on both phones: SOF from one, a document from the other, both kept', async () => {
+  const { a, b } = await twoPhones();
+  const e = a.addLog({ port: 'Antwerp', arrival: '2026-12-08' });
+  b.syncFrom(send(a));
+  await tick();
+  b.addSOF(e.id, [{ date: '2026-12-08', time: '06:42', text: 'Pilot on board' }]);
+  b.updateLog(e.id, { cargo: 'Propane' });
+  await tick();
+  a.saveDoc(e.id, { type: 'bl', photos: ['ph1'] });
+  a.updateLog(e.id, { terminal: 'Fluxys' });
+  a.syncFrom(send(b));
+  b.syncFrom(send(a));
+  for (const s of [a, b]) {
+    const x = s.logEntry(e.id);
+    assert.equal(x.sof.length, 1);
+    assert.equal(x.docs.length, 1);
+    assert.equal(x.cargo, 'Propane');
+    assert.equal(x.terminal, 'Fluxys');
+  }
+  // An SOF line deleted on one phone goes on the other.
+  const sid = b.logEntry(e.id).sof[0].id;
+  await tick();
+  b.updateLog(e.id, { sof: [] });
+  a.syncFrom(send(b));
+  assert.equal(a.logEntry(e.id).sof.length, 0);
+  assert.ok(sid);
+});
+
+test('photos added to a job on one phone while it is ticked done on the other: both kept', async () => {
+  const { a, b, t1 } = await twoPhones();
+  a.updateTask(t1.id, { photos: ['p1', 'p2', 'p3', 'p4'] });
+  await tick();
+  b.updateTask(t1.id, { status: 'completed', completedAt: Date.now() });
+  a.syncFrom(send(b));
+  b.syncFrom(send(a));
+  for (const s of [a, b]) {
+    assert.deepEqual(s.task(t1.id).photos, ['p1', 'p2', 'p3', 'p4']);
+    assert.equal(s.task(t1.id).status, 'completed');
+  }
+});
+
+test('checklist items ticked on different phones', async () => {
+  const { a, b, t1 } = await twoPhones();
+  const items = [{ id: 'c1', title: 'Hoses', done: false }, { id: 'c2', title: 'Gaskets', done: false }];
+  a.updateTask(t1.id, { checklist: items });
+  b.syncFrom(send(a));
+  await tick();
+  a.updateTask(t1.id, { checklist: [{ ...items[0], done: true }, items[1]] });
+  b.updateTask(t1.id, { checklist: [items[0], { ...items[1], done: true }, { id: 'c3', title: 'Flanges', done: false }] });
+  a.syncFrom(send(b));
+  b.syncFrom(send(a));
+  for (const s of [a, b]) assert.deepEqual(s.task(t1.id).checklist.map((c) => `${c.id}${c.done ? '+' : ''}`), ['c1+', 'c2+', 'c3']);
+});

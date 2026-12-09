@@ -5,7 +5,7 @@ import { fixCaps, cleanWord, DEFAULT_CAPS, DEFAULT_MEANINGS } from './text.js';
 import { BUILT_IN_TEMPLATES, BUILT_IN_REV, BUILT_IN_ADDED, matchTemplate } from './templates.js';
 import { stationOps, mooringOps, permitNumbers, permitTitle } from './sof.js';
 import { workInDay } from './rest.js';
-import { track, mergeData, itemsOf, SYNC_SETTINGS } from './sync.js';
+import { track, mergeData, snapshot, SYNC_SETTINGS } from './sync.js';
 
 export const STORAGE_KEY = 'todo2026.v1';
 
@@ -106,7 +106,7 @@ export class Store {
     this.clock = clock;
     this.listeners = new Set();
     this.data = this.load();
-    this._items = itemsOf(this.data);
+    this._items = snapshot(this.data);
     const seed = (list) => this.data.templates.push(...list.map((t) => ({ id: uid(), ...(t.key ? { key: t.key } : {}), title: t.title, items: [...t.items], ...(t.portCall ? { portCall: { ...t.portCall } } : {}) })));
     const keyed = BUILT_IN_TEMPLATES.filter((t) => t.key).map((t) => t.key);
     if (!this.data.settings.templatesSeeded) {
@@ -896,7 +896,7 @@ export class Store {
     const r = mergeData(this.data, normalizeRemote(remote));
     this.data = normalize({ ...r.data, settings: { ...this.data.settings, ...pick(r.data.settings, SYNC_SETTINGS) } });
     this.data.settings.lastSync = Date.now();
-    this._items = itemsOf(this.data);
+    this._items = snapshot(this.data);
     this.save();
     return { added: r.added, changed: r.changed, removed: r.removed };
   }
