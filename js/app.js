@@ -1,4 +1,4 @@
-import { Store, uid } from './store.js';
+import { Store, uid, BACKUP_PARTS } from './store.js';
 import * as V from './views.js';
 import * as D from './dates.js';
 import { buildICS } from './ics.js';
@@ -1575,7 +1575,7 @@ function settingsView() {
     <p class="hint">Export the Work Order List from ShipPalm and import it here. Each job keeps its title, description, interval, last done date and due date. Importing a newer list updates the jobs already here instead of adding them again. A repeating job's next due date is counted from the day you close it.</p>
     <h2 class="section">Backup</h2>
     <div class="card">
-      <button type="button" class="srow" data-act="export">${icon('download', 'c-muted')}<span>Export a backup file</span></button>
+      <button type="button" class="srow" data-act="export">${icon('download', 'c-muted')}<span>Export a backup file (all or some)</span></button>
       <label class="srow">${icon('upload', 'c-muted')}<span>Restore from a backup file</span><input type="file" data-act="import" hidden></label>
     </div>
     <p class="hint">Everything is stored only on this ${PHONE}. Export a backup now and then, and save it to ${ANDROID ? 'Google Drive or Files' : 'Files or iCloud Drive'}.</p>
@@ -2107,14 +2107,38 @@ async function shareFile(text, name, type) {
 }
 
 // The backup file holds the photos too, so it can be large.
-async function exportBackup() {
-  const ids = [...new Set(store.photoIds())];
-  let photos = {};
-  if (ids.length) {
-    toast(`Preparing backup with ${plural(ids.length, 'photo')}…`);
-    photos = await exportPhotos(ids).catch(() => ({}));
-  }
-  return shareFile(JSON.stringify({ ...store.data, photos }), `todo-2026-backup-${store.today()}.json`, 'application/json');
+// Choose what goes in the backup: everything, or only some parts (say, for the ship's phone).
+function exportBackup() {
+  const d = data();
+  const counts = {
+    todos: plural(d.tasks.filter((t) => !t.trashed).length, 'to-do'),
+    checklists: plural(d.templates.length, 'checklist'),
+    portlog: plural(d.portLog.length, 'port call'),
+    crew: `${d.crew.filter((c) => c.name).length} named`,
+  };
+  openSheet({
+    cls: 'picker',
+    html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">Export</span><button type="button" class="text-btn strong" data-x="go">Export</button></div>
+      <p class="hint">Choose what to put in the backup file. Restoring a file with only some parts replaces just those parts on the other phone.</p>
+      <div class="card lcard">${Object.entries(BACKUP_PARTS).map(([k, p]) => `<label class="lf"><span class="lf-label">${esc(p.label)}<br><span class="muted small">${esc([p.note, counts[k]].filter(Boolean).join(' · '))}</span></span><input type="checkbox" data-part="${k}" checked></label>`).join('')}</div>`,
+    mount: (el, sh) => el.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-x]');
+      if (!b) return;
+      if (b.dataset.x === 'cancel') return sh.close();
+      const parts = [...el.querySelectorAll('[data-part]:checked')].map((x) => x.dataset.part);
+      if (!parts.length) return toast('Choose at least one part');
+      sh.close();
+      const out = store.backupData(parts);
+      const ids = [...new Set(store.photoIds(parts))];
+      let photos = {};
+      if (ids.length) {
+        toast(`Preparing backup with ${plural(ids.length, 'photo')}…`);
+        photos = await exportPhotos(ids).catch(() => ({}));
+      }
+      const name = out.parts ? `todo-2026-${out.parts.join('-')}-${store.today()}.json` : `todo-2026-backup-${store.today()}.json`;
+      shareFile(JSON.stringify({ ...out, photos }), name, 'application/json');
+    }),
+  });
 }
 
 // ---------- reminders: Apple Calendar and in-app notifications ----------
@@ -2292,8 +2316,18 @@ async function importJobsFile(file) {
 async function importBackup(file) {
   try {
     const obj = JSON.parse(await file.text());
-    if (!obj || !Array.isArray(obj.tasks)) throw new Error('not a backup');
+    const partial = obj && Array.isArray(obj.parts) && obj.parts.some((p) => BACKUP_PARTS[p]);
+    if (!obj || (!partial && !Array.isArray(obj.tasks))) throw new Error('not a backup');
     const { photos, ...rest } = obj;
+    if (partial) {
+      const names = obj.parts.filter((p) => BACKUP_PARTS[p]).map((p) => BACKUP_PARTS[p].label);
+      confirmSheet(`Replace ${names.join(', ')} on this phone with the ones in this file? Everything else stays as it is.`, 'Restore', async () => {
+        if (photos) await importPhotos(photos).catch(() => toast('Some photos could not be restored'));
+        store.restoreParts(rest);
+        toast('Restored');
+      });
+      return;
+    }
     confirmSheet(`Replace everything on this phone with this backup (${obj.tasks.length} to-dos${photos && Object.keys(photos).length ? `, ${plural(Object.keys(photos).length, 'photo')}` : ''})?`, 'Restore Backup', async () => {
       if (photos) await importPhotos(photos).catch(() => toast('Some photos could not be restored'));
       store.replaceAll(rest);

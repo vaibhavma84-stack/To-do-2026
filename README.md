@@ -212,8 +212,14 @@ it's really one job.
 
 ## Backups
 
-Settings → **Export a backup file** saves everything as one JSON file (save it to Files
-or iCloud Drive). **Restore from a backup file** replaces what's on the phone with it.
+Settings → **Export a backup file** saves one JSON file (save it to Files, iCloud Drive or
+Google Drive). Choose what goes in it: **To-dos and lists**, **Checklists**, **Port Log**
+(with SOFs, documents, LOPs and photos) and **Crew and work & rest hours**. All ticked makes a
+full backup; **Restore from a backup file** then replaces everything on the phone.
+
+A file with only some parts is for passing those on, say to the ship's phone without your own
+to-dos. Restoring it replaces just those parts and leaves the rest of that phone as it is.
+Port calls brought in this way put their coming checklists on that phone's to-do list.
 
 ## Development
 

@@ -29,6 +29,16 @@ const STATION_ROLES = ['bosun', 'os1', 'os2'];
 // All deck crew: shown working from tug made fast to all fast.
 const DECK_ROLES = ['cadet', 'bosun', 'ab1', 'ab2', 'ab3', 'os1', 'os2'];
 
+// The parts a backup can be made of, so only some of them can be passed on (say, to the
+// ship's phone). A backup of only some parts lists them in `parts`; restoring it replaces
+// just those parts and leaves the rest of the phone as it is.
+export const BACKUP_PARTS = {
+  todos: { label: 'To-dos and lists', keys: ['tasks', 'projects', 'areas', 'tags'] },
+  checklists: { label: 'Checklists', keys: ['templates'] },
+  portlog: { label: 'Port Log', note: 'with SOFs, documents and LOPs', keys: ['portLog'] },
+  crew: { label: 'Crew and work & rest hours', keys: ['crew', 'crewDays', 'work'] },
+};
+
 const taskDefaults = () => ({
   title: '', notes: '', checklist: [], tags: [], when: null, evening: false, deadline: null,
   projectId: null, areaId: null, headingId: null, repeat: null, reminder: null, status: 'open',
@@ -750,8 +760,33 @@ export class Store {
   }
 
   // Every photo id still in use (to-dos, trashed ones too, and port calls).
-  photoIds() {
-    return [...this.data.tasks, ...this.data.portLog, ...this.data.portLog.flatMap((e) => e.docs || [])].flatMap((x) => x.photos || []);
+  photoIds(parts = null) {
+    const d = this.data;
+    const want = (p) => !parts || parts.includes(p);
+    return [...(want('todos') ? d.tasks : []), ...(want('portlog') ? [...d.portLog, ...d.portLog.flatMap((e) => e.docs || [])] : [])].flatMap((x) => x.photos || []);
+  }
+
+  // The data for a backup of some parts (all of them: the whole store as it is).
+  backupData(parts) {
+    const all = Object.keys(BACKUP_PARTS);
+    if (all.every((p) => parts.includes(p))) return JSON.parse(JSON.stringify(this.data));
+    const out = { version: this.data.version, parts: all.filter((p) => parts.includes(p)) };
+    for (const p of out.parts) for (const k of BACKUP_PARTS[p].keys) out[k] = JSON.parse(JSON.stringify(this.data[k]));
+    // Port calls without the to-dos: their links to checklist to-dos mean nothing there.
+    if (out.portLog && !out.parts.includes('todos')) out.portLog.forEach((e) => { e.todoIds = {}; });
+    return out;
+  }
+
+  // Restore a backup of some parts: those parts are replaced, the rest stays.
+  restoreParts(obj) {
+    const parts = (obj.parts || []).filter((p) => BACKUP_PARTS[p]);
+    const merged = { ...this.data };
+    for (const p of parts) for (const k of BACKUP_PARTS[p].keys) if (obj[k] !== undefined) merged[k] = obj[k];
+    this.data = normalize(merged);
+    this.save();
+    // Port calls brought in: their coming checklists go on this phone's to-do list.
+    if (parts.includes('portlog') && !parts.includes('todos')) this.syncComingPortCalls();
+    return parts;
   }
 
   lastVisit(port, excludeId = null) {
