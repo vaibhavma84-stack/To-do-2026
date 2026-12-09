@@ -147,3 +147,9 @@ export function mooringOps(sof, fallbackDate = null, port = '') {
   }
   return ops;
 }
+
+// Permits to work, for the permit log.
+export const PERMIT_TYPES = {
+  hot: 'Hot Work', enclosed: 'Enclosed Space Entry', aloft: 'Work Aloft', overside: 'Work Overside',
+  cold: 'Cold Work', electrical: 'Electrical Isolation', other: 'Other',
+};

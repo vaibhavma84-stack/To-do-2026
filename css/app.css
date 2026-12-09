@@ -548,6 +548,7 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .sg-cells .sg-cell:nth-child(2n) { margin-right: 2px; }
 .sg-cell { display: inline-block; height: 30px; min-width: 0; border-radius: 4px; background: color-mix(in srgb, var(--c-rest) 14%, transparent); padding: 0; }
 .sg-cell.on { background: var(--c-rest); }
+.sgrid .sg-cell { font-size: 12px; font-weight: 700; color: #fff; line-height: 30px; text-align: center; }
 .sg-key { font-size: 12px; color: var(--text2); margin: 8px 0 0; display: flex; align-items: center; gap: 4px; }
 .sg-key .sg-cell { width: 14px; height: 14px; }
 .rday .small { font-size: 11px; }
@@ -567,3 +568,8 @@ body.dragging .evening-wrap.is-empty { display: block; }
 :root[data-theme="night"] { --bg: #000; --bg2: #050505; --card: #0b0b0b; --sheet: #070707; filter: grayscale(1) sepia(1) saturate(9) hue-rotate(-48deg) brightness(0.62); }
 .night-on { color: var(--red); }
 .log-copy .copy-last + .copy-last { margin-top: 6px; }
+:root { --c-permits: #c2410c; }
+.c-permits { color: var(--c-permits); }
+.p-when { gap: 8px; }
+.p-when input { min-width: 0; }
+.p-state { font-size: 14px; }

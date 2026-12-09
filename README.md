@@ -294,3 +294,11 @@ npm test                      # unit tests (Node 20+)
 | `js/templates.js` | Built-in checklists and matching a title to one |
 | `sw.js` | Offline copy of the app. Bump `VERSION` when files change |
 | `tools/make_icons.py` | Draws the app icons |
+
+## Permits
+
+Main screen → **Permits** → **+**. Enter the type (hot work, enclosed space…), number, job, place, the time you **signed** it and the time you **closed** it (**Now** fills the current time). Each signing counts as half an hour of work for the Chief Officer and shows as **P** in Work & Rest. The app tells you if you were **resting** at that time by your work & rest record (shown in red). **Export** gives a spreadsheet (CSV).
+
+## Drills
+
+Work & Rest → **Drill or job for several people**. Choose the drill, the date and times, and tick the people. Drill half-hours show **D** in each person's day. The D stays even if you change that day's boxes by hand. To change or delete a drill, open it under **Work periods added**.

@@ -15,7 +15,7 @@ export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().to
 // templates: saved checklists, [{ id, title, items: [text] }].
 // portLog: one entry per port call (see LOG_FIELDS).
 export const emptyData = () => ({
-  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [], portLog: [], work: [], crew: [], crewDays: {},
+  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [], portLog: [], work: [], crew: [], crewDays: {}, permits: [],
   settings: {
     theme: 'system', installHintDismissed: false,
     capsWords: [...DEFAULT_CAPS], capsMeanings: { ...DEFAULT_MEANINGS }, capsApplied: true,
@@ -37,6 +37,7 @@ export const BACKUP_PARTS = {
   checklists: { label: 'Checklists', keys: ['templates'] },
   portlog: { label: 'Port Log', note: 'with SOFs, documents and LOPs', keys: ['portLog'] },
   crew: { label: 'Crew and work & rest hours', keys: ['crew', 'crewDays', 'work'] },
+  permits: { label: 'Permits', keys: ['permits'] },
 };
 
 const taskDefaults = () => ({
@@ -70,7 +71,7 @@ export function normalize(d) {
   const base = emptyData();
   if (!d || typeof d !== 'object') return base;
   const out = { ...base, ...d };
-  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog', 'work', 'crew']) if (!Array.isArray(out[k])) out[k] = [];
+  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog', 'work', 'crew', 'permits']) if (!Array.isArray(out[k])) out[k] = [];
   out.portLog = out.portLog.filter((e) => e && e.id).map((e) => {
     // Entries from before arrival and departure dates had one date: the arrival.
     const { date, ...rest } = e;
@@ -691,6 +692,13 @@ export class Store {
     this.save();
   }
 
+  // The same work for several people at once (a drill, bunkering...), one period each.
+  addGroupWork(ids, fields) {
+    const group = uid();
+    this.batch(() => { for (const who of ids) this.addWork({ ...fields, who, group }); });
+    return group;
+  }
+
   openWork() { return this.data.work.find((w) => w.start && !w.end && (w.who || 'co') === 'co') || null; }
 
   // ---- Crew and their work and rest record (see rest.js) ----
@@ -731,7 +739,7 @@ export class Store {
     return this.opsCache[kind].filter((o) => o.start < `${next}T00:00` && o.end > `${day}T00:00`);
   }
 
-  crewDay(id, day) {
+  crewDay(id, day, base = false) {
     const c = this.crew(id);
     const port = !!this.portCallOn(day);
     const saved = this.data.crewDays[id]?.[day];
@@ -742,8 +750,62 @@ export class Store {
     mark(workInDay(ops, day));
     const now = this.clock();
     const nowStamp = `${this.today()}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    mark(workInDay(this.workOf(id).map((w) => (w.start && !w.end ? { ...w, end: nowStamp } : w)), day));
-    return { slots, edited: !!saved, port, ops };
+    // base: the day without drills and permit signings (they are laid on top, so a day
+    // changed by hand keeps them apart and the D / P stay).
+    mark(workInDay(this.workOf(id).filter((w) => !(base && w.drill)).map((w) => (w.start && !w.end ? { ...w, end: nowStamp } : w)), day));
+    // Signing a permit is work for the Chief Officer: half an hour at each signing.
+    const permits = id === 'co' && !base ? this.permitSigningsOn(day) : [];
+    mark(workInDay(permits, day));
+    // Letters on the boxes: D for a drill, P for a permit signing.
+    const marks = Array(48).fill('');
+    const letter = (ranges, ch) => { for (const [a, b] of ranges) for (let i = Math.floor(a / 30); i < Math.ceil(b / 30); i++) marks[i] = marks[i] || ch; };
+    letter(workInDay(this.workOf(id).filter((w) => w.drill && w.end), day), 'D');
+    letter(workInDay(permits, day), 'P');
+    return { slots, edited: !!saved, port, ops, permits, marks };
+  }
+
+  // ---- Permits (hot work, enclosed space entry...) ----
+  // { id, type, number, job, location, signedAt, closedAt, notes } with times as
+  // 'YYYY-MM-DDTHH:MM'. Each signing (issue, and closing) counts as 30 minutes' work.
+
+  savePermit(fields) {
+    const p = { type: 'hot', number: '', job: '', location: '', signedAt: null, closedAt: null, notes: '', ...fields };
+    p.job = this.caps((p.job || '').trim());
+    p.location = this.caps((p.location || '').trim());
+    if (!p.id) { p.id = uid(); p.createdAt = Date.now(); this.data.permits.push(p); }
+    else this.data.permits = this.data.permits.map((x) => (x.id === p.id ? p : x));
+    this.save();
+    return p;
+  }
+
+  deletePermit(id) {
+    this.data.permits = this.data.permits.filter((x) => x.id !== id);
+    this.save();
+  }
+
+  permitSigningsOn(day) {
+    const out = [];
+    const slot = (stamp) => {
+      const m = Number(stamp.slice(14, 16)) < 30 ? '00' : '30';
+      const start = `${stamp.slice(0, 13)}:${m}`;
+      const [h] = stamp.slice(11, 13).split(':').map(Number);
+      const end = m === '00' ? `${stamp.slice(0, 13)}:30` : (h === 23 ? `${addDays(stamp.slice(0, 10), 1)}T00:00` : `${stamp.slice(0, 11)}${String(h + 1).padStart(2, '0')}:00`);
+      return { start, end };
+    };
+    for (const p of this.data.permits) {
+      for (const [k, what] of [['signedAt', 'signed'], ['closedAt', 'closed']]) {
+        if (p[k] && p[k].slice(0, 10) === day) out.push({ ...slot(p[k]), title: `Permit ${what}`, permit: p, at: p[k], what });
+      }
+    }
+    return out.sort((a, b) => a.at.localeCompare(b.at));
+  }
+
+  // Was the Chief Officer at work, by the record, at this moment (leaving permits out)?
+  // 'work' or 'rest'.
+  workOrRestAt(stamp) {
+    const day = stamp.slice(0, 10);
+    const i = Number(stamp.slice(11, 13)) * 2 + (Number(stamp.slice(14, 16)) >= 30 ? 1 : 0);
+    return this.crewDay('co', day, true).slots[i] || this.crewDay('co', day).marks[i] === 'D' ? 'work' : 'rest';
   }
 
   // Save one person's day as changed by hand. Work periods in it are folded in (parts
@@ -751,7 +813,7 @@ export class Store {
   setCrewDay(id, day, slots) {
     const a = `${day}T00:00`;
     const b = `${addDays(day, 1)}T00:00`;
-    const inDay = (w) => (w.who || 'co') === id && w.end && w.start < b && w.end > a;
+    const inDay = (w) => (w.who || 'co') === id && !w.drill && w.end && w.start < b && w.end > a; // drills stay, to keep their D
     const old = this.data.work.filter(inDay);
     this.data.work = this.data.work.filter((w) => !inDay(w));
     for (const w of old) {

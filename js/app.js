@@ -7,7 +7,7 @@ import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
 import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from './importer.js';
 import { readXlsx, isXlsx } from './xlsx.js';
-import { parseSOF, sortSOF, lopReport, DOC_TYPES, stationOps, mooringOps } from './sof.js';
+import { parseSOF, sortSOF, lopReport, DOC_TYPES, PERMIT_TYPES, stationOps, mooringOps } from './sof.js';
 import { dayReport, reportFor, slotRanges, hm } from './rest.js';
 import { addPhoto, deletePhoto, photoURL, showPhotos, cleanUp, exportPhotos, importPhotos } from './photos.js';
 import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry, stayLabel, callState } from './portlog.js';
@@ -38,6 +38,7 @@ const VIEWS = {
   trash: { title: 'Trash', icon: 'trash' },
   checklists: { title: 'Checklists', icon: 'checklist' },
   portlog: { title: 'Port Log', icon: 'anchor' },
+  permits: { title: 'Permits', icon: 'permit' },
   rest: { title: 'Work & Rest Hours', icon: 'clock' },
   crew: { title: 'Crew', icon: 'person' },
 };
@@ -85,6 +86,7 @@ const ICONS = {
   bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
   select: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.5 9.5"/>',
   person: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  permit: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/><path d="M4.5 9.5 6 11l2.5-3"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
   anchor: '<circle cx="12" cy="5" r="2"/><path d="M12 7v14M8 10h8M4.5 13.5A7.5 7.5 0 0 0 12 21a7.5 7.5 0 0 0 7.5-7.5"/><path d="m3 15 1.5-1.5L6 15M18 15l1.5-1.5L21 15"/>',
 };
@@ -611,7 +613,7 @@ function homeView() {
     ${store.saveError ? '<div class="warn">Your changes could not be saved on this phone. Free some storage, then try again.</div>' : ''}
     <nav class="group">${row('briefing')}${row('inbox', c.inbox)}</nav>
     <nav class="group">${row('today', c.today, c.due)}${row('upcoming')}${row('anytime')}${row('someday')}</nav>
-    <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}${row('rest', 0, restWarnings())}${row('crew')}</nav>
+    <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}${row('permits', d.permits.length)}${row('rest', 0, restWarnings())}${row('crew')}</nav>
     <nav class="group">${row('logbook')}${row('trash')}</nav>
     ${lists ? `<section class="lists">${lists}</section>` : ''}
     <button type="button" class="new-list" data-act="newList">${icon('plus')}<span>New List</span></button>
@@ -904,17 +906,17 @@ function whoPicker() {
 }
 
 // 48 half hours in 4 rows of 6 hours; each box toggles with data-act.
-function slotGrid(slots, act, attrs = '') {
+function slotGrid(slots, act, attrs = '', marks = []) {
   let h = '<div class="sgrid">';
   for (let row = 0; row < 4; row++) {
     h += `<div class="sg-hours">${[0, 1, 2, 3, 4, 5].map((k) => `<span>${String(row * 6 + k).padStart(2, '0')}</span>`).join('')}</div><div class="sg-cells">`;
     for (let k = 0; k < 12; k++) {
       const i = row * 12 + k;
-      h += `<button type="button" class="sg-cell ${slots[i] ? 'on' : ''}" data-act="${act}" data-i="${i}" ${attrs} aria-label="${slotTime(i)}"></button>`;
+      h += `<button type="button" class="sg-cell ${slots[i] ? 'on' : ''}" data-act="${act}" data-i="${i}" ${attrs} aria-label="${slotTime(i)}${marks[i] === 'D' ? ' drill' : marks[i] === 'P' ? ' permit' : ''}">${marks[i] || ''}</button>`;
     }
     h += '</div>';
   }
-  return h + '</div><p class="sg-key"><span class="sg-cell on"></span> work <span class="sg-cell"></span> rest · each box is 30 minutes</p>';
+  return h + `</div><p class="sg-key"><span class="sg-cell on"></span> work <span class="sg-cell"></span> rest · each box is 30 minutes${marks.includes('D') ? ' · D drill' : ''}${marks.includes('P') ? ' · P permit signed' : ''}</p>`;
 }
 
 function restView(day) {
@@ -943,7 +945,8 @@ function restView(day) {
     const cd = store.crewDay(who, d);
     h += `<button type="button" class="rrow" data-go="rest/${d}"><span class="rday">${i === 0 ? 'Today' : esc(D.shortDate(d, today))}<br><span class="muted small">${cd.port ? 'Port' : 'Sea'}${cd.edited ? ' · edited' : ''}</span></span>${dayBar(rep)}<span class="rrest ${rep.problems.length ? 'red' : ''}">${rep.problems.length ? icon('flag') : ''}${esc(hm(rep.rest))}</span></button>`;
   }
-  h += `</div><div class="card"><button type="button" class="srow" data-go="crew/${who}">${icon('person', 'c-crew')}<span>Usual hours for ${esc(shortName(store.crew(who)))}</span>${icon('chevron', 'chev')}</button></div>
+  h += `</div><div class="card"><button type="button" class="srow" data-act="drillAdd">${icon('person', 'c-rest')}<span>Drill or job for several people<br><span class="muted small">Fire drill, bunkering… added to everyone you tick</span></span>${icon('chevron', 'chev')}</button>
+    <button type="button" class="srow" data-go="crew/${who}">${icon('person', 'c-crew')}<span>Usual hours for ${esc(shortName(store.crew(who)))}</span>${icon('chevron', 'chev')}</button></div>
     <p class="hint">Each day is filled in from the usual hours at sea or in port (set in Crew), plus stations from the Statement of Facts: all deck crew from tug made fast to all fast, and the pilot & anchor crew from pilot on board to pilot away and while anchoring. Tap a day to change its 30-minute boxes. Hours shown are rest; each day is checked against the minimums: 10 hours of rest in the day, 77 hours in the last 7 days, rest in no more than 2 periods with one of at least 6 hours.</p>`;
   return h;
 }
@@ -961,11 +964,12 @@ function restDayView(day) {
     ? `<div class="lf"><span class="lf-label">Changed by hand</span><button type="button" class="text-btn" data-act="slotReset" data-day="${day}">Reset</button></div>`
     : `<div class="lf"><span class="lf-label">${cd.port ? `In port${call?.port ? ` · ${esc(call.port)}` : ''}` : 'At sea'}</span><span class="lf-val muted">usual hours</span></div>
        ${cd.ops.map((o) => `<div class="lf"><span class="lf-label">${esc(o.title)}</span><span class="lf-val">${esc(time(o.start))}–${esc(time(o.end))}</span></div>`).join('')}`;
+  const permitLines = (cd.permits || []).map((o) => `<button type="button" class="lf" data-act="permitOpen" data-id="${o.permit.id}"><span class="lf-label">${icon('permit', 'c-permits')} ${esc(PERMIT_TYPES[o.permit.type] || 'Permit')}${o.permit.number ? ` ${esc(o.permit.number)}` : ''} ${o.what}<br><span class="small ${store.workOrRestAt(o.at) === 'rest' ? 'red' : 'muted'}">${store.workOrRestAt(o.at) === 'rest' ? 'You were resting' : 'In your work time'}</span></span><span class="lf-val">${esc(o.at.slice(11))}</span></button>`).join('');
   return topbar('rest') + `<h1 class="vtitle">${icon('clock', 'c-rest')}<span>${esc(D.parse(day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))}</span></h1>
     ${whoPicker()}
     <h2 class="section">${esc(crewName(who))}</h2>
-    <div class="card rday-card">${slotGrid(cd.slots, 'slot', `data-day="${day}"`)}</div>
-    <div class="card lcard">${source}
+    <div class="card rday-card">${slotGrid(cd.slots, 'slot', `data-day="${day}"`, cd.marks)}</div>
+    <div class="card lcard">${source}${permitLines}
       <div class="lf"><span class="lf-label">Work</span><span class="lf-val">${hm(r.worked)}</span></div>
       <div class="lf"><span class="lf-label">Rest</span><span class="lf-val ${r.rest < 600 ? 'red' : ''}">${hm(r.rest)}${r.rests.length ? ` in ${plural(r.rests.length, 'period')}` : ''}</span></div>
       <div class="lf"><span class="lf-label">Rest in 7 days to here</span><span class="lf-val ${r.week < 4620 ? 'red' : ''}">${hm(r.week)}</span></div>
@@ -973,7 +977,8 @@ function restDayView(day) {
     </div>
     ${periods.length ? `<h2 class="section">Work periods added</h2>
     <div class="card">${periods.map((w) => `<button type="button" class="srow" data-act="workEdit" data-id="${w.id}"><span><b>${esc(time(w.start))} – ${w.end ? esc(time(w.end)) : 'now'}</b>${w.title ? `<br><span class="muted small">${esc(w.title)}</span>` : ''}</span>${icon('chevron', 'chev')}</button>`).join('')}</div>` : ''}
-    <div class="card"><button type="button" class="srow" data-act="workAdd" data-day="${day}">${icon('plus', 'c-rest')}<span>Add work period</span></button></div>`;
+    <div class="card"><button type="button" class="srow" data-act="workAdd" data-day="${day}">${icon('plus', 'c-rest')}<span>Add work period</span></button>
+      <button type="button" class="srow" data-act="drillAdd">${icon('person', 'c-rest')}<span>Drill or job for several people</span></button></div>`;
 }
 
 // Crew: the fixed places, each with a name and usual hours at sea and in port.
@@ -1004,6 +1009,44 @@ function personView(id) {
     <div class="card rday-card">${slotGrid(port, 'routineSlot', `data-id="${id}" data-kind="port"`)}<p class="muted small">${esc(rangesText(port) || 'Tap the boxes worked on a port day.')}</p></div>
     <div class="card"><button type="button" class="srow" data-act="restOf" data-id="${id}">${icon('clock', 'c-rest')}<span>Work &amp; rest record</span>${icon('chevron', 'chev')}</button></div>
     <p class="hint">A port day is any day from a port call’s arrival to its departure.${c.mooring || c.stations ? ' Ticked stations are added from the Statement of Facts.' : ''}</p>`;
+}
+
+// A drill or job for several people: one work period for each person ticked.
+const DRILLS = ['Fire drill', 'Abandon ship drill', 'Enclosed space drill', 'Oil spill drill', 'Bunkering', 'Cargo operations'];
+function openDrill(day) {
+  const crew = data().crew;
+  openSheet({
+    cls: 'editor',
+    html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">Drill or Job</span><button type="button" class="text-btn strong" data-x="save">Add</button></div>
+      <input type="text" class="in-field d-title" placeholder="What, e.g. Fire drill" autocomplete="off">
+      <div class="chips d-presets">${DRILLS.map((x) => `<button type="button" class="chip" data-x="preset">${esc(x)}</button>`).join('')}</div>
+      <div class="card lcard">
+        <label class="lf"><span class="lf-label">Date</span><input type="date" class="d-date" value="${esc(day)}"></label>
+        <label class="lf"><span class="lf-label">From</span><input type="time" class="d-from" step="1800"></label>
+        <label class="lf"><span class="lf-label">To</span><input type="time" class="d-to" step="1800"></label>
+      </div>
+      <h2 class="section">Who <button type="button" class="text-btn" data-x="all">All</button><button type="button" class="text-btn" data-x="none">None</button></h2>
+      <div class="card lcard">${crew.map((c) => `<label class="lf"><span class="lf-label">${esc(roleLabel(c))}${c.name ? ` ${esc(c.name)}` : ''}</span><input type="checkbox" class="d-who" value="${c.id}" checked></label>`).join('')}</div>
+      <p class="hint">A “to” time earlier than “from” ends the next day. Each person gets their own work period, which you can change or delete on their day.</p>`,
+    mount: (el, sh) => el.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-x]');
+      if (!b) return;
+      const x = b.dataset.x;
+      if (x === 'cancel') return sh.close();
+      if (x === 'preset') { el.querySelector('.d-title').value = b.textContent; return; }
+      if (x === 'all' || x === 'none') { el.querySelectorAll('.d-who').forEach((c) => { c.checked = x === 'all'; }); return; }
+      const date = el.querySelector('.d-date').value;
+      const f = el.querySelector('.d-from').value;
+      const t = el.querySelector('.d-to').value;
+      const ids = [...el.querySelectorAll('.d-who:checked')].map((c) => c.value);
+      if (!date || !f || !t) return toast('Fill in the date, from and to');
+      if (!ids.length) return toast('Tick at least one person');
+      const title = el.querySelector('.d-title').value.trim() || 'Drill';
+      sh.close();
+      store.addGroupWork(ids, { title, drill: /drill/i.test(title), start: `${date}T${f}`, end: `${t > f ? date : D.addDays(date, 1)}T${t}` });
+      toast(`${title} added for ${plural(ids.length, 'person', 'people')}`);
+    }),
+  });
 }
 
 // Add or change a work period. A "to" time before the "from" time ends the next day.
@@ -1058,6 +1101,109 @@ function restCSV(days = 31) {
   }
   const cell = (v) => (/[",\n\r;]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
   return '﻿' + rows.map((x) => x.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
+// ---------- permits ----------
+
+// Work or rest, by your work & rest record, when a permit was signed or closed.
+function signedState(stamp) {
+  if (!stamp) return '';
+  const st = store.workOrRestAt(stamp);
+  return st === 'rest'
+    ? `<span class="red">in your rest time</span>`
+    : '<span class="muted">in your work time</span>';
+}
+const stampLabel = (stamp) => (stamp ? `${D.shortDate(stamp.slice(0, 10), store.today())} ${stamp.slice(11)}` : '');
+
+function permitsView() {
+  const list = data().permits.slice().sort((a, b) => (b.signedAt || '').localeCompare(a.signedAt || ''));
+  const month = store.today().slice(0, 7);
+  const thisMonth = list.filter((p) => (p.signedAt || '').startsWith(month));
+  const inRest = thisMonth.filter((p) => p.signedAt && store.workOrRestAt(p.signedAt) === 'rest').length;
+  let h = topbar('', list.length ? `<button type="button" class="text-btn" data-act="permitExport">Export</button>` : '') + viewTitle('permits');
+  if (!list.length) return h + empty('permit', 'No permits logged yet', 'Tap + to log a permit and the time you signed it.') + permitHint();
+  h += `<p class="hint">This month: ${plural(thisMonth.length, 'permit')}${inRest ? ` · <span class="red">${inRest} signed in your rest time</span>` : ''}</p>`;
+  let cur = '';
+  for (const p of list) {
+    const m = (p.signedAt || '').slice(0, 7);
+    if (m !== cur) {
+      if (cur) h += '</div>';
+      cur = m;
+      h += `<h2 class="section">${m ? esc(D.parse(`${m}-01`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })) : 'No date'}</h2><div class="card">`;
+    }
+    h += `<button type="button" class="srow" data-act="permitOpen" data-id="${p.id}">${icon('permit', 'c-permits')}<span><b>${esc(PERMIT_TYPES[p.type] || 'Permit')}${p.number ? ` · ${esc(p.number)}` : ''}</b>${p.job || p.location ? `<br>${esc([p.job, p.location].filter(Boolean).join(' · '))}` : ''}
+      <br><span class="small">Signed ${esc(stampLabel(p.signedAt))} ${signedState(p.signedAt)}${p.closedAt ? ` · closed ${esc(stampLabel(p.closedAt))} ${signedState(p.closedAt)}` : ' · <b>open</b>'}</span></span>${icon('chevron', 'chev')}</button>`;
+  }
+  return h + '</div>' + permitHint();
+}
+
+const permitHint = () => '<p class="hint">Each signing (issuing and closing) counts as half an hour of work in your work &amp; rest record. Each permit shows whether, by that record, you signed it in your work time or your rest time.</p>';
+
+function openPermit(id) {
+  const old = id ? data().permits.find((x) => x.id === id) : null;
+  const now = nowStamp();
+  const p = old ? { ...old } : { type: 'hot', number: '', job: '', location: '', signedAt: now, closedAt: null, notes: '' };
+  const dt = (k) => `<input type="date" class="p-${k}-d" value="${esc(p[k] ? p[k].slice(0, 10) : '')}"><input type="time" class="p-${k}-t" value="${esc(p[k] ? p[k].slice(11) : '')}">`;
+  openSheet({
+    cls: 'editor',
+    html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">${old ? 'Permit' : 'New Permit'}</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
+      <div class="card lcard">
+        <label class="lf"><span class="lf-label">Type</span><select class="p-type">${Object.entries(PERMIT_TYPES).map(([k, l]) => `<option value="${k}" ${p.type === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        <label class="lf"><span class="lf-label">Permit no.</span><input type="text" class="p-number" value="${esc(p.number)}" placeholder="e.g. HW-12" autocomplete="off"></label>
+        <label class="lf"><span class="lf-label">Job</span><input type="text" class="p-job" value="${esc(p.job)}" placeholder="e.g. Welding rail bracket" autocomplete="off"></label>
+        <label class="lf"><span class="lf-label">Where</span><input type="text" class="p-location" value="${esc(p.location)}" placeholder="e.g. Main deck stbd" autocomplete="off"></label>
+      </div>
+      <h2 class="section">Signed</h2>
+      <div class="card lcard"><div class="lf p-when">${dt('signedAt')}<button type="button" class="text-btn" data-x="now" data-k="signedAt">Now</button></div><div class="lf p-state p-state-signedAt"></div></div>
+      <h2 class="section">Closed</h2>
+      <div class="card lcard"><div class="lf p-when">${dt('closedAt')}<button type="button" class="text-btn" data-x="now" data-k="closedAt">Now</button></div><div class="lf p-state p-state-closedAt"></div></div>
+      <textarea class="in-field p-notes" rows="2" placeholder="Notes">${esc(p.notes)}</textarea>
+      ${old ? `<div class="card"><button type="button" class="srow danger" data-x="del">${icon('trash')}<span>Delete permit</span></button></div>` : ''}`,
+    mount: (el, sh) => {
+      const read = (k) => { const d = el.querySelector(`.p-${k}-d`).value; const t = el.querySelector(`.p-${k}-t`).value; return d && t ? `${d}T${t}` : null; };
+      const show = () => {
+        for (const k of ['signedAt', 'closedAt']) {
+          const at = read(k);
+          const box = el.querySelector(`.p-state-${k}`);
+          box.innerHTML = at ? `<span>By your work &amp; rest record you were <b>${store.workOrRestAt(at) === 'rest' ? '<span class="red">resting</span>' : 'working'}</b> at ${esc(at.slice(11))}. Counted as work ${esc(at.slice(11, 13))}:${Number(at.slice(14, 16)) < 30 ? '00' : '30'} for half an hour.</span>` : `<span class="muted">${k === 'closedAt' ? 'Not closed yet' : 'Enter the date and time you signed'}</span>`;
+          box.hidden = false;
+        }
+      };
+      show();
+      el.addEventListener('input', show);
+      el.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x === 'cancel') return sh.close();
+        if (b.dataset.x === 'now') {
+          const n = nowStamp();
+          el.querySelector(`.p-${b.dataset.k}-d`).value = n.slice(0, 10);
+          el.querySelector(`.p-${b.dataset.k}-t`).value = n.slice(11);
+          return show();
+        }
+        if (b.dataset.x === 'del') return confirmSheet('Delete this permit? Its signing times come out of your work hours.', 'Delete', () => { sh.close(); store.deletePermit(id); });
+        const signedAt = read('signedAt');
+        if (!signedAt) return toast('Enter the date and time you signed');
+        const closedAt = read('closedAt');
+        if (closedAt && closedAt < signedAt) return toast('Closed is before signed');
+        sh.close();
+        const saved = store.savePermit({ ...p, type: el.querySelector('.p-type').value, number: el.querySelector('.p-number').value.trim(),
+          job: el.querySelector('.p-job').value, location: el.querySelector('.p-location').value, signedAt, closedAt, notes: el.querySelector('.p-notes').value.trim() });
+        const rest = [saved.signedAt, saved.closedAt].filter(Boolean).some((t) => store.workOrRestAt(t) === 'rest');
+        toast(rest ? 'Saved. Signed in your rest time: counted as work.' : 'Permit saved');
+      });
+    },
+  });
+}
+
+function permitsCSV() {
+  const rows = [['Type', 'Permit no.', 'Job', 'Where', 'Signed', 'Signed in', 'Closed', 'Closed in', 'Notes']];
+  for (const p of data().permits.slice().sort((a, b) => (a.signedAt || '').localeCompare(b.signedAt || ''))) {
+    rows.push([PERMIT_TYPES[p.type] || 'Permit', p.number, p.job, p.location, (p.signedAt || '').replace('T', ' '), p.signedAt ? (store.workOrRestAt(p.signedAt) === 'rest' ? 'Rest time' : 'Work time') : '',
+      (p.closedAt || '').replace('T', ' '), p.closedAt ? (store.workOrRestAt(p.closedAt) === 'rest' ? 'Rest time' : 'Work time') : '', p.notes]);
+  }
+  const cell = (v) => (/[",\n\r;]/.test(String(v ?? '')) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? ''));
+  return '\ufeff' + rows.map((x) => x.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
 // ---------- morning briefing ----------
@@ -1651,6 +1797,7 @@ function render() {
       case 'briefing': html = briefingView(); break;
       case 'rest': html = restView(r.id); break;
       case 'crew': html = crewView(r.id); break;
+      case 'permits': html = permitsView(); break;
       default: html = homeView();
     }
   } catch (e) {
@@ -2107,6 +2254,10 @@ function openSearch() {
           h += `<h2 class="section sr-head">Documents · ${r.docs.length}</h2>`;
           h += r.docs.map((x) => `<button type="button" class="srow" data-r-log="${x.callId}">${icon('notes', x.type === 'lop' ? 'red' : 'c-portlog')}<span>${esc(DOC_TYPES[x.type] || 'Document')}${x.subject ? `: ${esc(x.subject)}` : ''}<br><span class="muted small">${esc([x.port, x.date && D.shortDate(x.date, today)].filter(Boolean).join(' · '))}</span></span></button>`).join('');
         }
+        if (r.permits.length) {
+          h += `<h2 class="section sr-head">Permits · ${r.permits.length}</h2>`;
+          h += r.permits.map((p) => `<button type="button" class="srow" data-r-permit="${p.id}">${icon('permit', 'c-permits')}<span>${esc(PERMIT_TYPES[p.type] || 'Permit')}${p.number ? ` · ${esc(p.number)}` : ''}${p.job ? `: ${esc(p.job)}` : ''}<br><span class="muted small">Signed ${esc(stampLabel(p.signedAt))}</span></span></button>`).join('');
+        }
         if (r.sof.length) {
           h += `<h2 class="section sr-head">Statement of Facts · ${plural(r.sof.length, 'entry', 'entries')}${new Set(r.sof.map((x) => x.callId)).size > 1 ? ` in ${new Set(r.sof.map((x) => x.callId)).size} port calls` : ''}</h2>`;
           h += r.sof.map((x) => `<button type="button" class="srow" data-r-log="${x.callId}">${icon('anchor', 'c-portlog')}<span>${esc(x.text)}<br><span class="muted small">${esc([x.port, x.date && D.shortDate(x.date, today), x.time].filter(Boolean).join(' · '))}</span></span></button>`).join('');
@@ -2119,6 +2270,8 @@ function openSearch() {
         if (e.target.closest('[data-x]')) return sh.close();
         const g = e.target.closest('[data-r-go]');
         if (g) { sh.close(); go(g.dataset.rGo); return; }
+        const pm = e.target.closest('[data-r-permit]');
+        if (pm) { sh.close(); const pid = pm.dataset.rPermit; if (S.route.view !== 'permits') { go('permits'); setTimeout(() => openPermit(pid), 120); } else openPermit(pid); return; }
         const lg = e.target.closest('[data-r-log]');
         if (lg) { sh.close(); go(`portlog/${lg.dataset.rLog}`); return; }
         const t = e.target.closest('[data-r-task]');
@@ -2231,6 +2384,7 @@ function exportBackup() {
     checklists: plural(d.templates.length, 'checklist'),
     portlog: plural(d.portLog.length, 'port call'),
     crew: `${d.crew.filter((c) => c.name).length} named`,
+    permits: plural(d.permits.length, 'permit'),
   };
   openSheet({
     cls: 'picker',
@@ -2506,12 +2660,17 @@ const actions = {
   workEdit: (b) => openWork(b.dataset.id),
   workAdd: (b) => openWork(null, b.dataset.day),
   restExport: () => shareFile(restCSV(), `rest-hours-${store.today()}.csv`, 'text/csv'),
+  drillAdd: () => openDrill(D.isDate(S.route.id) ? S.route.id : store.today()),
+  permitOpen: (b) => openPermit(b.dataset.id),
+  permitExport: () => shareFile(permitsCSV(), `permits-${store.today()}.csv`, 'text/csv'),
   restWho: (b) => { S.restWho = b.dataset.who; render(); },
   restOf: (b) => { S.restWho = b.dataset.id; go('rest'); },
   slot: (b) => {
     const who = restWho();
-    const slots = store.crewDay(who, b.dataset.day).slots;
+    const { marks } = store.crewDay(who, b.dataset.day);
+    const slots = store.crewDay(who, b.dataset.day, true).slots;
     const i = Number(b.dataset.i);
+    if (marks[i]) { toast(marks[i] === 'D' ? 'This half hour is a drill. Change it under Work periods added.' : 'A permit was signed then. Change it in Permits.'); return; }
     slots[i] = !slots[i];
     store.setCrewDay(who, b.dataset.day, slots);
   },
@@ -2677,6 +2836,7 @@ main.addEventListener('change', (e) => {
 fab.addEventListener('click', () => {
   if (S.route.view === 'checklists') editTemplate();
   else if (S.route.view === 'portlog') openLog(null);
+  else if (S.route.view === 'permits') openPermit(null);
   else if (S.route.view === 'rest') openWork(null, D.isDate(S.route.id) ? S.route.id : store.today());
   else newTask(defaultsForRoute());
 });

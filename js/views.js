@@ -4,7 +4,7 @@
 import { isDate, addDays, fmt } from './dates.js';
 import { expandQuery } from './text.js';
 import { searchLog } from './portlog.js';
-import { DOC_TYPES } from './sof.js';
+import { DOC_TYPES, PERMIT_TYPES } from './sof.js';
 
 const byOrder = (a, b) => (a.order || 0) - (b.order || 0);
 export const sortTasks = (list) => list.slice().sort(byOrder);
@@ -182,7 +182,7 @@ export function sidebarProjects(d) {
 
 export function search(d, query) {
   const q = query.trim().toLowerCase();
-  if (!q) return { tasks: [], projects: [], areas: [], log: [], sof: [], docs: [] };
+  if (!q) return { tasks: [], projects: [], areas: [], log: [], sof: [], docs: [], permits: [] };
   // Short forms and what they stand for match each other (BWRB = ballast water record book).
   const qs = expandQuery(q, d.settings && d.settings.capsMeanings);
   const has = (s) => { const t = (s || '').toLowerCase(); return qs.some((x) => t.includes(x)); };
@@ -200,6 +200,8 @@ export function search(d, query) {
   }
   const newest = (a, b) => `${b.date || ''}${b.time || ''}`.localeCompare(`${a.date || ''}${a.time || ''}`);
   return {
+    permits: (d.permits || []).filter((p) => hasAll([PERMIT_TYPES[p.type], p.number, p.job, p.location, p.notes].join(' ')))
+      .sort((a, b) => (b.signedAt || '').localeCompare(a.signedAt || '')).slice(0, 50),
     sof: sof.sort(newest).slice(0, 100),
     docs: docs.sort(newest).slice(0, 50),
     log: searchLog(d.portLog || [], qs).slice(0, 20),

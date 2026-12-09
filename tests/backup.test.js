@@ -33,7 +33,7 @@ test('a backup of some parts carries only those, and restoring keeps the rest', 
 
 test('choosing every part gives the whole backup', () => {
   const s = make();
-  const out = s.backupData(['todos', 'checklists', 'portlog', 'crew']);
+  const out = s.backupData(['todos', 'checklists', 'portlog', 'crew', 'permits']);
   assert.equal(out.parts, undefined);
   assert.ok(out.settings);
 });
