@@ -4,7 +4,7 @@
 import { isDate, addDays, fmt } from './dates.js';
 import { expandQuery } from './text.js';
 import { searchLog } from './portlog.js';
-import { DOC_TYPES, PERMIT_TYPES, PERMIT_FULL } from './sof.js';
+import { DOC_TYPES, PERMIT_TYPES, PERMIT_FULL, permitNumbers, permitTitle } from './sof.js';
 
 const byOrder = (a, b) => (a.order || 0) - (b.order || 0);
 export const sortTasks = (list) => list.slice().sort(byOrder);
@@ -199,8 +199,9 @@ export function search(d, query) {
     }
   }
   const newest = (a, b) => `${b.date || ''}${b.time || ''}`.localeCompare(`${a.date || ''}${a.time || ''}`);
+  const nums = permitNumbers(d.permits || [], d.settings?.permitStart);
   return {
-    permits: (d.permits || []).filter((p) => hasAll([PERMIT_TYPES[p.type], PERMIT_FULL[p.type], p.number, p.job, p.location, p.notes].join(' ')))
+    permits: (d.permits || []).filter((p) => hasAll([permitTitle(p.type, nums.get(p.id)), PERMIT_FULL[p.type], p.job].join(' ')))
       .sort((a, b) => (b.signedAt || '').localeCompare(a.signedAt || '')).slice(0, 50),
     sof: sof.sort(newest).slice(0, 100),
     docs: docs.sort(newest).slice(0, 50),

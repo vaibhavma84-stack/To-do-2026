@@ -3,7 +3,7 @@
 import { todayStr, nextRepeat, isDate, addDays, diffDays } from './dates.js';
 import { fixCaps, cleanWord, DEFAULT_CAPS, DEFAULT_MEANINGS } from './text.js';
 import { BUILT_IN_TEMPLATES, BUILT_IN_REV, BUILT_IN_ADDED, matchTemplate } from './templates.js';
-import { stationOps, mooringOps } from './sof.js';
+import { stationOps, mooringOps, permitNumbers, permitTitle } from './sof.js';
 import { workInDay } from './rest.js';
 
 export const STORAGE_KEY = 'todo2026.v1';
@@ -765,17 +765,38 @@ export class Store {
   }
 
   // ---- Permits (hot work, enclosed space entry...) ----
-  // { id, type, number, job, location, signedAt, closedAt, notes } with times as
-  // 'YYYY-MM-DDTHH:MM'. Each signing (issue, and closing) counts as 30 minutes' work.
+  // { id, type, job, signedAt, closedAt, createdAt } with times as
+  // 'YYYY-MM-DDTHH:MM'. Signing and closing each count as 30 minutes' work. Numbers are set by the app.
 
   savePermit(fields) {
-    const p = { type: 'hot', number: '', job: '', location: '', signedAt: null, closedAt: null, notes: '', ...fields };
+    const p = { type: 'hot', job: '', signedAt: null, closedAt: null, ...fields };
     p.job = this.caps((p.job || '').trim());
-    p.location = this.caps((p.location || '').trim());
     if (!p.id) { p.id = uid(); p.createdAt = Date.now(); this.data.permits.push(p); }
     else this.data.permits = this.data.permits.map((x) => (x.id === p.id ? p : x));
     this.save();
     return p;
+  }
+
+  // Permit numbers, set by the app (see permitNumbers): Map of id -> number.
+  permitNumbers() {
+    if (this._pn?.saves !== this.saves) this._pn = { saves: this.saves, map: permitNumbers(this.data.permits, this.data.settings.permitStart) };
+    return this._pn.map;
+  }
+
+  permitTitle(p) { return permitTitle(p.type, this.permitNumbers().get(p.id)); }
+
+  // The number the next permit of this type would get, if signed at that time.
+  permitNumberIf(type, signedAt, id = null) {
+    const test = { id: id || '_new', type, signedAt, createdAt: Infinity };
+    return permitNumbers([...this.data.permits.filter((x) => x.id !== test.id), test], this.data.settings.permitStart).get(test.id);
+  }
+
+  // The first number of the year for a type (when the count did not begin in this app).
+  setPermitStart(year, type, n) {
+    const all = { ...(this.data.settings.permitStart || {}) };
+    all[year] = { ...(all[year] || {}), [type]: Math.max(1, Math.floor(Number(n)) || 1) };
+    this.data.settings.permitStart = all;
+    this.save();
   }
 
   deletePermit(id) {

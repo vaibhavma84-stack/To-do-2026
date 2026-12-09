@@ -7,7 +7,7 @@ import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
 import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from './importer.js';
 import { readXlsx, isXlsx } from './xlsx.js';
-import { parseSOF, sortSOF, lopReport, DOC_TYPES, PERMIT_TYPES, PERMIT_FULL, stationOps, mooringOps } from './sof.js';
+import { parseSOF, sortSOF, lopReport, DOC_TYPES, PERMIT_TYPES, PERMIT_FULL, parsePermit, permitTitle as permitTitleOf, stationOps, mooringOps } from './sof.js';
 import { dayReport, reportFor, slotRanges, hm } from './rest.js';
 import { addPhoto, deletePhoto, photoURL, showPhotos, cleanUp, exportPhotos, importPhotos } from './photos.js';
 import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry, stayLabel, callState } from './portlog.js';
@@ -964,7 +964,7 @@ function restDayView(day) {
     ? `<div class="lf"><span class="lf-label">Changed by hand</span><button type="button" class="text-btn" data-act="slotReset" data-day="${day}">Reset</button></div>`
     : `<div class="lf"><span class="lf-label">${cd.port ? `In port${call?.port ? ` · ${esc(call.port)}` : ''}` : 'At sea'}</span><span class="lf-val muted">usual hours</span></div>
        ${cd.ops.map((o) => `<div class="lf"><span class="lf-label">${esc(o.title)}</span><span class="lf-val">${esc(time(o.start))}–${esc(time(o.end))}</span></div>`).join('')}`;
-  const permitLines = (cd.permits || []).map((o) => `<button type="button" class="lf" data-act="permitOpen" data-id="${o.permit.id}"><span class="lf-label">${icon('permit', 'c-permits')} ${esc(PERMIT_TYPES[o.permit.type] || 'Permit')}${o.permit.number ? ` ${esc(o.permit.number)}` : ''} ${o.what}<br><span class="small ${store.workOrRestAt(o.at) === 'rest' ? 'red' : 'muted'}">${store.workOrRestAt(o.at) === 'rest' ? 'You were resting' : 'In your work time'}</span></span><span class="lf-val">${esc(o.at.slice(11))}</span></button>`).join('');
+  const permitLines = (cd.permits || []).map((o) => `<button type="button" class="lf" data-act="permitOpen" data-id="${o.permit.id}"><span class="lf-label">${icon('permit', 'c-permits')} ${esc(store.permitTitle(o.permit))} ${o.what}<br><span class="small ${store.workOrRestAt(o.at) === 'rest' ? 'red' : 'muted'}">${store.workOrRestAt(o.at) === 'rest' ? 'You were resting' : 'In your work time'}</span></span><span class="lf-val">${esc(o.at.slice(11))}</span></button>`).join('');
   return topbar('rest') + `<h1 class="vtitle">${icon('clock', 'c-rest')}<span>${esc(D.parse(day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))}</span></h1>
     ${whoPicker()}
     <h2 class="section">${esc(crewName(who))}</h2>
@@ -1120,8 +1120,8 @@ function permitsView() {
   const month = store.today().slice(0, 7);
   const thisMonth = list.filter((p) => (p.signedAt || '').startsWith(month));
   const inRest = thisMonth.filter((p) => p.signedAt && store.workOrRestAt(p.signedAt) === 'rest').length;
-  let h = topbar('', list.length ? `<button type="button" class="text-btn" data-act="permitExport">Export</button>` : '') + viewTitle('permits');
-  if (!list.length) return h + empty('permit', 'No permits logged yet', 'Tap + to log a permit and the time you signed it.') + permitHint();
+  let h = topbar('', `<button type="button" class="text-btn" data-act="permitStart">Numbers</button>${list.length ? `<button type="button" class="text-btn" data-act="permitExport">Export</button>` : ''}`) + viewTitle('permits');
+  if (!list.length) return h + empty('permit', 'No permits logged yet', 'Tap + to log a permit: say it, scan it, or type it.') + permitHint();
   h += `<p class="hint">This month: ${plural(thisMonth.length, 'permit')}${inRest ? ` · <span class="red">${inRest} signed in your rest time</span>` : ''}</p>`;
   let cur = '';
   for (const p of list) {
@@ -1131,79 +1131,150 @@ function permitsView() {
       cur = m;
       h += `<h2 class="section">${m ? esc(D.parse(`${m}-01`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })) : 'No date'}</h2><div class="card">`;
     }
-    h += `<button type="button" class="srow" data-act="permitOpen" data-id="${p.id}">${icon('permit', 'c-permits')}<span><b>${esc(PERMIT_TYPES[p.type] || 'Permit')}${p.number ? ` · ${esc(p.number)}` : ''}</b>${p.job || p.location ? `<br>${esc([p.job, p.location].filter(Boolean).join(' · '))}` : ''}
+    h += `<button type="button" class="srow" data-act="permitOpen" data-id="${p.id}">${icon('permit', 'c-permits')}<span><b>${esc(store.permitTitle(p))}</b>${p.job ? ` ${esc(p.job)}` : ''}
       <br><span class="small">Signed ${esc(stampLabel(p.signedAt))} ${signedState(p.signedAt)}${p.closedAt ? ` · closed ${esc(stampLabel(p.closedAt))} ${signedState(p.closedAt)}` : ' · <b>open</b>'}</span></span>${icon('chevron', 'chev')}</button>`;
   }
   return h + '</div>' + permitHint();
 }
 
-const permitHint = () => '<p class="hint">Each signing (issuing and closing) counts as half an hour of work in your work &amp; rest record. Each permit shows whether, by that record, you signed it in your work time or your rest time.</p>';
+const permitHint = () => '<p class="hint">The app numbers the permits: for each type 1, 2, 3… in the order signed, from 1 each year (tap Numbers to start from another number). A permit put in later with an earlier time takes its place and the ones after it move up. Signing and closing each count as half an hour of work in your work &amp; rest record (P on the boxes), and each permit shows whether you were resting then.</p>';
 
 function openPermit(id) {
   const old = id ? data().permits.find((x) => x.id === id) : null;
-  const now = nowStamp();
-  const p = old ? { ...old } : { type: 'hot', number: '', job: '', location: '', signedAt: now, closedAt: null, notes: '' };
+  const p = old ? { ...old } : { type: 'hot', job: '', signedAt: nowStamp() };
+  const scanOK = !!BRIDGE?.scanText;
   const dt = (k) => `<input type="date" class="p-${k}-d" value="${esc(p[k] ? p[k].slice(0, 10) : '')}"><input type="time" class="p-${k}-t" value="${esc(p[k] ? p[k].slice(11) : '')}">`;
   openSheet({
     cls: 'editor',
     html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">${old ? 'Permit' : 'New Permit'}</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
+      ${old ? '' : `<div class="p-quick">${SpeechRec ? `<button type="button" class="p-qbtn" data-x="speak">${icon('mic')}<span>Say it</span></button>` : ''}<button type="button" class="p-qbtn" data-x="scan">${icon('camera')}<span>Scan the permit</span></button></div>
+      <p class="hint p-heard">${SpeechRec ? 'Say e.g. “Hot work, welding rail bracket on main deck, signed at 0930”, and later “closed at 1600”. ' : ''}Or take a photo of the permit and the app reads it. Check what it fills in, then Save.</p>
+      <textarea class="in-field p-paste" rows="5" hidden placeholder="Paste the permit's text here" data-nocaps="1"></textarea>`}
       <div class="card lcard">
+        <div class="lf"><span class="lf-label">Permit no.</span><span class="lf-val p-no"></span></div>
         <label class="lf"><span class="lf-label">Type</span><select class="p-type">${Object.entries(PERMIT_TYPES).map(([k, l]) => `<option value="${k}" ${p.type === k ? 'selected' : ''}>${esc(l)}${PERMIT_FULL[k] ? ` – ${esc(PERMIT_FULL[k])}` : ''}</option>`).join('')}</select></label>
-        <label class="lf"><span class="lf-label">Permit no.</span><input type="text" class="p-number" value="${esc(p.number)}" placeholder="e.g. HW-12" autocomplete="off"></label>
-        <label class="lf"><span class="lf-label">Job</span><input type="text" class="p-job" value="${esc(p.job)}" placeholder="e.g. Welding rail bracket" autocomplete="off"></label>
-        <label class="lf"><span class="lf-label">Where</span><input type="text" class="p-location" value="${esc(p.location)}" placeholder="e.g. Main deck stbd" autocomplete="off"></label>
       </div>
       <h2 class="section">Signed</h2>
       <div class="card lcard"><div class="lf p-when">${dt('signedAt')}<button type="button" class="text-btn" data-x="now" data-k="signedAt">Now</button></div><div class="lf p-state p-state-signedAt"></div></div>
       <h2 class="section">Closed</h2>
       <div class="card lcard"><div class="lf p-when">${dt('closedAt')}<button type="button" class="text-btn" data-x="now" data-k="closedAt">Now</button></div><div class="lf p-state p-state-closedAt"></div></div>
-      <textarea class="in-field p-notes" rows="2" placeholder="Notes">${esc(p.notes)}</textarea>
-      ${old ? `<div class="card"><button type="button" class="srow danger" data-x="del">${icon('trash')}<span>Delete permit</span></button></div>` : ''}`,
+      <textarea class="in-field p-job" rows="2" placeholder="What work, e.g. Welding rail bracket, main deck stbd">${esc(p.job || '')}</textarea>
+      ${old ? `<div class="card"><button type="button" class="srow danger" data-x="del">${icon('trash')}<span>Delete permit</span></button></div>` : ''}
+      <textarea class="p-said" hidden></textarea>`,
     mount: (el, sh) => {
-      const read = (k) => { const d = el.querySelector(`.p-${k}-d`).value; const t = el.querySelector(`.p-${k}-t`).value; return d && t ? `${d}T${t}` : null; };
+      const $ = (c) => el.querySelector(c);
+      const read = (k = 'signedAt') => ($(`.p-${k}-d`).value && $(`.p-${k}-t`).value ? `${$(`.p-${k}-d`).value}T${$(`.p-${k}-t`).value}` : null);
       const show = () => {
+        const at = read();
+        const type = $('.p-type').value;
+        const n = at ? store.permitNumberIf(type, at, id) : null;
+        const later = at ? data().permits.filter((x) => x.id !== id && x.type === type && x.signedAt > at && x.signedAt.slice(0, 4) === at.slice(0, 4)).length : 0;
+        $('.p-no').innerHTML = n ? `<b>${esc(permitTitleOf(type, n))}</b>${later && (!old || old.signedAt !== at || old.type !== type) ? `<br><span class="small muted">${plural(later, 'later permit')} move${later === 1 ? 's' : ''} up by one</span>` : ''}` : '<span class="muted">Enter the date and time</span>';
         for (const k of ['signedAt', 'closedAt']) {
-          const at = read(k);
-          const box = el.querySelector(`.p-state-${k}`);
-          box.innerHTML = at ? `<span>By your work &amp; rest record you were <b>${store.workOrRestAt(at) === 'rest' ? '<span class="red">resting</span>' : 'working'}</b> at ${esc(at.slice(11))}. Counted as work ${esc(at.slice(11, 13))}:${Number(at.slice(14, 16)) < 30 ? '00' : '30'} for half an hour.</span>` : `<span class="muted">${k === 'closedAt' ? 'Not closed yet' : 'Enter the date and time you signed'}</span>`;
-          box.hidden = false;
+          const t = read(k);
+          $(`.p-state-${k}`).innerHTML = t ? `<span>By your work &amp; rest record you were <b>${store.workOrRestAt(t) === 'rest' ? '<span class="red">resting</span>' : 'working'}</b> at ${esc(t.slice(11))}. Counted as work ${esc(t.slice(11, 13))}:${Number(t.slice(14, 16)) < 30 ? '00' : '30'} for half an hour.</span>` : `<span class="muted">${k === 'closedAt' ? 'Not closed yet' : 'Enter the date and time you signed'}</span>`;
         }
       };
+      const fill = (text) => {
+        const f = parsePermit(text, nowStamp());
+        if (f.type) $('.p-type').value = f.type;
+        if (f.job) $('.p-job').value = f.job.charAt(0).toUpperCase() + f.job.slice(1);
+        for (const k of ['signedAt', 'closedAt']) if (f[k]) { $(`.p-${k}-d`).value = f[k].slice(0, 10); $(`.p-${k}-t`).value = f[k].slice(11); }
+        show();
+        return f;
+      };
       show();
-      el.addEventListener('input', show);
+      el.addEventListener('input', (ev) => {
+        if (ev.target.classList.contains('p-said')) {
+          const t = ev.target.value;
+          $('.p-heard').innerHTML = `Heard: “${esc(t)}”`;
+          fill(t);
+          return;
+        }
+        if (ev.target.classList.contains('p-paste')) { fill(ev.target.value); return; }
+        show();
+      });
+      el.addEventListener('change', show);
       el.addEventListener('click', (ev) => {
         const b = ev.target.closest('[data-x]');
         if (!b) return;
-        if (b.dataset.x === 'cancel') return sh.close();
-        if (b.dataset.x === 'now') {
+        const x = b.dataset.x;
+        if (x === 'cancel') return sh.close();
+        if (x === 'speak') {
+          const said = $('.p-said');
+          if (!dictation) said.value = '';
+          return dictate(said, b);
+        }
+        if (x === 'scan') {
+          if (scanOK) {
+            window.__scan = (kind, text) => {
+              window.__scan = null;
+              if (kind !== 'text') return toast(kind === 'error' ? 'Could not read the photo. Try again in good light.' : 'No photo taken');
+              const f = fill(text);
+              const got = [f.type && 'type', f.job && 'work', f.signedAt && 'time signed', f.closedAt && 'time closed'].filter(Boolean);
+              $('.p-heard').innerHTML = got.length ? `Read from the photo: ${got.join(', ')}. Check them, then Save.` : 'Could not find the permit details in the photo. Type them in.';
+            };
+            BRIDGE.scanText();
+            return;
+          }
+          const pa = $('.p-paste');
+          pa.hidden = false;
+          $('.p-heard').innerHTML = ANDROID
+            ? 'Open <b>Google Lens</b> on the permit, tap <b>Text</b>, <b>Select all</b>, <b>Copy</b>, and paste it in the box below.'
+            : 'Tap the box, then <b>Scan Text</b> and point the camera at the permit.';
+          pa.focus();
+          return;
+        }
+        if (x === 'now') {
           const n = nowStamp();
-          el.querySelector(`.p-${b.dataset.k}-d`).value = n.slice(0, 10);
-          el.querySelector(`.p-${b.dataset.k}-t`).value = n.slice(11);
+          $(`.p-${b.dataset.k}-d`).value = n.slice(0, 10);
+          $(`.p-${b.dataset.k}-t`).value = n.slice(11);
           return show();
         }
-        if (b.dataset.x === 'del') return confirmSheet('Delete this permit? Its signing times come out of your work hours.', 'Delete', () => { sh.close(); store.deletePermit(id); });
-        const signedAt = read('signedAt');
+        if (x === 'del') return confirmSheet('Delete this permit? The later permits of this type move down by one.', 'Delete', () => { sh.close(); store.deletePermit(id); });
+        if (x !== 'save') return;
+        const signedAt = read();
         if (!signedAt) return toast('Enter the date and time you signed');
         const closedAt = read('closedAt');
         if (closedAt && closedAt < signedAt) return toast('Closed is before signed');
         sh.close();
-        const saved = store.savePermit({ ...p, type: el.querySelector('.p-type').value, number: el.querySelector('.p-number').value.trim(),
-          job: el.querySelector('.p-job').value, location: el.querySelector('.p-location').value, signedAt, closedAt, notes: el.querySelector('.p-notes').value.trim() });
-        const rest = [saved.signedAt, saved.closedAt].filter(Boolean).some((t) => store.workOrRestAt(t) === 'rest');
-        toast(rest ? 'Saved. Signed in your rest time: counted as work.' : 'Permit saved');
+        const saved = store.savePermit({ ...p, type: $('.p-type').value, job: $('.p-job').value, signedAt, closedAt });
+        const rest = [signedAt, closedAt].filter(Boolean).some((t) => store.workOrRestAt(t) === 'rest');
+        toast(`${store.permitTitle(saved)} saved${rest ? '. Signed in your rest time: counted as work.' : ''}`);
+      });
+    },
+  });
+}
+
+// Where the year's count starts, for each type (when it did not begin in this app).
+function openPermitStart() {
+  const year = store.today().slice(0, 4);
+  const st = data().settings.permitStart?.[year] || {};
+  openSheet({
+    cls: 'editor',
+    html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">Permit Numbers ${year}</span><button type="button" class="text-btn strong" data-x="save">Done</button></div>
+      <p class="hint">The first number of ${year} for each type. Leave 1 if this app has all of this year's permits.</p>
+      <div class="card lcard">${Object.entries(PERMIT_TYPES).map(([k, l]) => `<label class="lf"><span class="lf-label">${esc(l)}${PERMIT_FULL[k] ? ` <span class="muted small">${esc(PERMIT_FULL[k])}</span>` : ''}</span><input type="number" inputmode="numeric" min="1" class="ps-n" data-k="${k}" value="${Number(st[k]) || 1}" style="width:5em;text-align:right"></label>`).join('')}</div>`,
+    mount: (el, sh) => {
+      el.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x === 'save') store.batch(() => el.querySelectorAll('.ps-n').forEach((i) => store.setPermitStart(year, i.dataset.k, i.value)));
+        sh.close();
       });
     },
   });
 }
 
 function permitsCSV() {
-  const rows = [['Type', 'Permit no.', 'Job', 'Where', 'Signed', 'Signed in', 'Closed', 'Closed in', 'Notes']];
+  const rows = [['Permit no.', 'Type', 'Work', 'Signed date', 'Signed time', 'Signed in', 'Closed date', 'Closed time', 'Closed in']];
   for (const p of data().permits.slice().sort((a, b) => (a.signedAt || '').localeCompare(b.signedAt || ''))) {
-    rows.push([PERMIT_TYPES[p.type] || 'Permit', p.number, p.job, p.location, (p.signedAt || '').replace('T', ' '), p.signedAt ? (store.workOrRestAt(p.signedAt) === 'rest' ? 'Rest time' : 'Work time') : '',
-      (p.closedAt || '').replace('T', ' '), p.closedAt ? (store.workOrRestAt(p.closedAt) === 'rest' ? 'Rest time' : 'Work time') : '', p.notes]);
+    const inn = (t) => (t ? (store.workOrRestAt(t) === 'rest' ? 'Rest time' : 'Work time') : '');
+    rows.push([store.permitTitle(p), PERMIT_FULL[p.type] || PERMIT_TYPES[p.type] || 'Permit', p.job, (p.signedAt || '').slice(0, 10), (p.signedAt || '').slice(11), inn(p.signedAt),
+      (p.closedAt || '').slice(0, 10), (p.closedAt || '').slice(11), inn(p.closedAt)]);
   }
   const cell = (v) => (/[",\n\r;]/.test(String(v ?? '')) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? ''));
-  return '\ufeff' + rows.map((x) => x.map(cell).join(',')).join('\r\n') + '\r\n';
+  return '﻿' + rows.map((x) => x.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
 // ---------- morning briefing ----------
@@ -1314,7 +1385,8 @@ function openSOFAdd(lid) {
   openSheet({
     cls: 'editor',
     html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">Statement of Facts</span><button type="button" class="text-btn strong" data-x="add">Add</button></div>
-      <p class="hint">${ANDROID
+      ${BRIDGE?.scanText ? `<div class="p-quick"><button type="button" class="p-qbtn" data-x="scan">${icon('camera')}<span>Take a photo of the Statement of Facts</span></button></div>` : ''}
+      <p class="hint">${BRIDGE?.scanText ? 'The app reads the times from the photo (one page at a time). Or ' : ''}${ANDROID
         ? 'Open <b>Google Lens</b> (or the camera) on the Statement of Facts, tap <b>Text</b>, then <b>Select all</b> and <b>Copy</b>, and paste it into the box. If your keyboard has a <b>Scan text</b> button, you can use that instead.'
         : 'Tap the box, then tap <b>Scan Text</b> (or touch and hold the box and choose Scan Text) and point the camera at the Statement of Facts.'} Or type one line per event, e.g. “0642 Pilot on board”. A date on its own line applies to the lines after it.</p>
       <textarea class="in-field sof-in" rows="8" placeholder="08/12/2026&#10;0600 EOSP&#10;0642 Pilot on board&#10;0730 All fast" data-nocaps="1"></textarea>
@@ -1334,6 +1406,18 @@ function openSOFAdd(lid) {
         const b = ev.target.closest('[data-x]');
         if (!b) return;
         if (b.dataset.x === 'cancel') return sh.close();
+        if (b.dataset.x === 'scan') {
+          window.__scan = (kind, text) => {
+            window.__scan = null;
+            if (kind !== 'text') return toast(kind === 'error' ? 'Could not read the photo. Try again in good light.' : 'No photo taken');
+            ta.value = ta.value.trim() ? `${ta.value.trim()}\n${text}` : text;
+            autosize(ta);
+            show();
+            if (!entries.length) toast('No times found in the photo');
+          };
+          BRIDGE.scanText();
+          return;
+        }
         if (!entries.length) return toast('No entries with times found');
         store.addSOF(lid, entries);
         sh.close();
@@ -2256,7 +2340,7 @@ function openSearch() {
         }
         if (r.permits.length) {
           h += `<h2 class="section sr-head">Permits · ${r.permits.length}</h2>`;
-          h += r.permits.map((p) => `<button type="button" class="srow" data-r-permit="${p.id}">${icon('permit', 'c-permits')}<span>${esc(PERMIT_TYPES[p.type] || 'Permit')}${p.number ? ` · ${esc(p.number)}` : ''}${p.job ? `: ${esc(p.job)}` : ''}<br><span class="muted small">Signed ${esc(stampLabel(p.signedAt))}</span></span></button>`).join('');
+          h += r.permits.map((p) => `<button type="button" class="srow" data-r-permit="${p.id}">${icon('permit', 'c-permits')}<span>${esc(store.permitTitle(p))}${p.job ? `: ${esc(p.job)}` : ''}<br><span class="muted small">Signed ${esc(stampLabel(p.signedAt))}</span></span></button>`).join('');
         }
         if (r.sof.length) {
           h += `<h2 class="section sr-head">Statement of Facts · ${plural(r.sof.length, 'entry', 'entries')}${new Set(r.sof.map((x) => x.callId)).size > 1 ? ` in ${new Set(r.sof.map((x) => x.callId)).size} port calls` : ''}</h2>`;
@@ -2662,6 +2746,7 @@ const actions = {
   restExport: () => shareFile(restCSV(), `rest-hours-${store.today()}.csv`, 'text/csv'),
   drillAdd: () => openDrill(D.isDate(S.route.id) ? S.route.id : store.today()),
   permitOpen: (b) => openPermit(b.dataset.id),
+  permitStart: () => openPermitStart(),
   permitExport: () => shareFile(permitsCSV(), `permits-${store.today()}.csv`, 'text/csv'),
   restWho: (b) => { S.restWho = b.dataset.who; render(); },
   restOf: (b) => { S.restWho = b.dataset.id; go('rest'); },

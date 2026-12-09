@@ -26,6 +26,9 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import androidx.core.content.FileProvider;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import androidx.webkit.WebViewAssetLoader;
 
 import org.json.JSONObject;
@@ -39,18 +42,21 @@ import java.util.ArrayList;
  * To-do 2026 for Android: the web app, carried inside the APK so it works with no internet,
  * shown in a WebView. The app adds what a WebView lacks: choosing files and taking photos,
  * saving files to Downloads, sharing, voice dictation (Android's own speech recognition,
- * which works offline when the offline speech is downloaded) and the Back button.
+ * which works offline when the offline speech is downloaded), reading the text in a photo
+ * (ML Kit, on the phone, no internet) and the Back button.
  */
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String START = "https://" + HOST + "/assets/www/index.html";
     private static final int REQ_FILE = 1;
     private static final int REQ_MIC = 2;
+    private static final int REQ_SCAN = 3;
 
     private WebView web;
     private WebViewAssetLoader assets;
     private ValueCallback<Uri[]> fileCallback;
     private Uri cameraUri;
+    private Uri scanUri;
     private SpeechRecognizer speech;
     private String speechLang = "";
 
@@ -158,6 +164,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == REQ_SCAN) { scanDone(result, data); return; }
         if (request != REQ_FILE || fileCallback == null) return;
         Uri[] picked = null;
         if (result == RESULT_OK) {
@@ -175,6 +182,47 @@ public class MainActivity extends Activity {
         fileCallback.onReceiveValue(picked);
         fileCallback = null;
         cameraUri = null;
+    }
+
+    // ---- Reading the text in a photo (a permit, a Statement of Facts) ----
+
+    private void startScan() {
+        Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        try {
+            File dir = new File(getCacheDir(), "camera");
+            dir.mkdirs();
+            File f = new File(dir, "scan-" + System.currentTimeMillis() + ".jpg");
+            scanUri = FileProvider.getUriForFile(this, getPackageName() + ".files", f);
+            cam.putExtra(MediaStore.EXTRA_OUTPUT, scanUri);
+            cam.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(cam, REQ_SCAN);
+        } catch (Exception e) {
+            // No camera app: choose a photo instead.
+            scanUri = null;
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("image/*");
+            try { startActivityForResult(pick, REQ_SCAN); } catch (ActivityNotFoundException e2) { sendScan("error", ""); }
+        }
+    }
+
+    private void scanDone(int result, Intent data) {
+        Uri u = data != null && data.getData() != null ? data.getData() : scanUri;
+        scanUri = null;
+        if (result != RESULT_OK || u == null) { sendScan("cancel", ""); return; }
+        try {
+            InputImage image = InputImage.fromFilePath(this, u);
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image)
+                    .addOnSuccessListener(text -> sendScan("text", text.getText()))
+                    .addOnFailureListener(e -> sendScan("error", ""));
+        } catch (Exception e) {
+            sendScan("error", "");
+        }
+    }
+
+    private void sendScan(String kind, String text) {
+        String js = "window.__scan && window.__scan(" + JSONObject.quote(kind) + "," + JSONObject.quote(text) + ")";
+        runOnUiThread(() -> web.evaluateJavascript(js, null));
     }
 
     // ---- Voice dictation ----
@@ -253,6 +301,12 @@ public class MainActivity extends Activity {
         public void startSpeech(String lang) {
             speechLang = lang == null ? "" : lang;
             runOnUiThread(MainActivity.this::startSpeech);
+        }
+
+        /** Takes a photo and reads its text; the page gets window.__scan(kind, text). */
+        @JavascriptInterface
+        public void scanText() {
+            runOnUiThread(MainActivity.this::startScan);
         }
 
         @JavascriptInterface

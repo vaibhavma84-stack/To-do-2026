@@ -573,3 +573,9 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .p-when { gap: 8px; }
 .p-when input { min-width: 0; }
 .p-state { font-size: 14px; }
+
+/* Say it / Scan buttons (permits, Statement of Facts) */
+.p-quick { display: flex; gap: 10px; margin: 4px 0 8px; }
+.p-qbtn { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 10px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 15px; }
+.p-qbtn .ic, .p-qbtn svg { width: 22px; height: 22px; }
+.p-qbtn.on { background: #e5484d; color: #fff; }

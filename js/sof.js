@@ -155,3 +155,157 @@ export const PERMIT_TYPES = {
 };
 // The full names behind the short ones (shown in the list of types, and found by search).
 export const PERMIT_FULL = { hot: 'Hot Work', enclosed: 'Enclosed Space Entry', aloft: 'Working at Height', cold: 'Cold Work', pressure: 'Pressure Testing' };
+
+// ---- Permit numbers ----
+// Numbered by the app: for each type, 1, 2, 3... in the order signed, starting again each
+// year (or from the number set for that year and type). A permit put in later with an
+// earlier time takes its place and the ones after it move up.
+export function permitNumbers(permits, start = {}) {
+  const out = new Map();
+  const groups = new Map();
+  for (const p of permits) {
+    const key = `${(p.signedAt || '').slice(0, 4)}|${p.type}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  }
+  for (const [key, list] of groups) {
+    const [year, type] = key.split('|');
+    const first = Number(start?.[year]?.[type]) || 1;
+    list.sort((a, b) => (a.signedAt || '').localeCompare(b.signedAt || '') || (a.createdAt || 0) - (b.createdAt || 0));
+    list.forEach((p, i) => out.set(p.id, first + i));
+  }
+  return out;
+}
+
+// 'HW-13', or 'Work Overside No. 3' for a type with no short name.
+export function permitTitle(type, n) {
+  const label = PERMIT_TYPES[type] || 'Permit';
+  if (!n) return label;
+  return PERMIT_FULL[type] ? `${label}-${n}` : `${label} No. ${n}`;
+}
+
+// ---- Reading a permit from speech or from a photo of the form ----
+// Gives what it can find: { type, job, signedAt, closedAt } (times
+// 'YYYY-MM-DDTHH:MM'). `now` is 'YYYY-MM-DDTHH:MM'.
+const TYPE_WORDS = [
+  ['enclosed', /\bE\.?\s?S\.?\s?E\b|(?:enclosed|confined)\s+space(?:\s+entry)?|space\s+entry/i],
+  ['aloft', /\bW\.?\s?A\.?\s?H\b|work(?:ing)?\s+(?:at|on)\s+heights?|\baloft\b/i],
+  ['pressure', /\bP\.?\s?T\b|pressure\s+test(?:ing)?/i],
+  ['hot', /\bH\.?\s?W\b|hot\s*work|\bwelding\b|\bgrinding\b|\bburning\b|gas\s+cutting/i],
+  ['cold', /\bC\.?\s?W\b|cold\s*work/i],
+  ['overside', /over\s*-?\s*side/i],
+  ['electrical', /electrical|isolation|lock\s*out/i],
+];
+
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const pad = (n) => String(n).padStart(2, '0');
+
+// A time in the text: 0930, 09:30, 9.30, 9 30, 9:30 pm, 930 hrs.
+const TIME = String.raw`(?:([01]?\d|2[0-3])\s?[:.h]?\s?([0-5]\d)|([1-9]|1[0-2]))\s*(a\.?m\.?|p\.?m\.?|hrs?|hours|lt)?`;
+function readTime(m) {
+  let h = Number(m[1] ?? m[3]);
+  const min = m[2] !== undefined ? Number(m[2]) : 0;
+  const ap = (m[4] || '').toLowerCase().replace(/\./g, '');
+  if (m[3] !== undefined && !/^(am|pm)$/.test(ap)) return null; // a bare "9" is too unsure
+  if (ap === 'pm' && h < 12) h += 12;
+  if (ap === 'am' && h === 12) h = 0;
+  return `${pad(h)}:${pad(min)}`;
+}
+
+function readDate(text, now) {
+  const year = Number(now.slice(0, 4));
+  let m = text.match(/\b(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})\b/);
+  if (m) {
+    const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    if (Number(m[2]) <= 12 && Number(m[1]) <= 31) return `${y}-${pad(m[2])}-${pad(m[1])}`;
+  }
+  m = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(\d{4})?/i);
+  if (m) return `${m[3] || year}-${pad(MONTHS[m[2].toLowerCase()])}-${pad(m[1])}`;
+  m = text.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})?/i);
+  if (m) return `${m[3] || year}-${pad(MONTHS[m[1].toLowerCase()])}-${pad(m[2])}`;
+  return null;
+}
+
+function addDay(day, n) {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// "signed now", "issued at 0930", "closed at 2 pm yesterday"
+function spokenStamp(text, words, now) {
+  const re = new RegExp(String.raw`\b(?:${words})\b(?:\s+(?:it|the permit|on|at|by|time|was|is))*\s*(?:(now|right now|just now)|${TIME})?\s*(yesterday|today)?`, 'i');
+  const m = text.match(re);
+  if (!m) return null;
+  const today = now.slice(0, 10);
+  const day = /yesterday/i.test(m[6] || '') ? addDay(today, -1) : today;
+  if (m[1]) return now;
+  const t = readTime(m.slice(1).length ? [m[0], m[2], m[3], m[4], m[5]] : m);
+  return t ? `${day}T${t}` : null;
+}
+
+export function parsePermit(text, now) {
+  const out = {};
+  const src = String(text || '').replace(/[ \t]+/g, ' ');
+  if (!src.trim()) return out;
+  const lines = src.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const form = lines.length > 2; // a photo of a form, not a sentence
+
+  // Type: the one named first (a form's title comes before its other words).
+  let best = null;
+  for (const [type, re] of TYPE_WORDS) {
+    const m = re.exec(src);
+    if (m && (!best || m.index < best.at)) best = { type, at: m.index };
+  }
+  if (best) out.type = best.type;
+
+  if (form) {
+    const label = (re) => {
+      for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].match(re);
+        if (!m) continue;
+        const v = (m[1] || '').replace(/^[\s:.\-–]+/, '').trim();
+        if (v.length > 1) return v;
+        if (lines[i + 1] && !/:\s*$/.test(lines[i + 1])) return lines[i + 1];
+      }
+      return '';
+    };
+    out.location = label(/^(?:exact\s+)?(?:location|place|area|site|space|tank|compartment)(?:\s+of\s+(?:the\s+)?work)?\s*[:.\-–]?\s*(.*)$/i);
+    out.job = label(/^(?:description|nature|details|scope|type)\s+of\s+(?:the\s+)?(?:work|job)\s*[:.\-–]?\s*(.*)$|^(?:work\s+to\s+be\s+(?:done|carried\s+out)|job|work)\s*[:.\-–]\s*(.*)$/i);
+    const day = readDate(src, now) || now.slice(0, 10);
+    const near = (re) => {
+      for (let i = 0; i < lines.length; i++) {
+        if (!re.test(lines[i])) continue;
+        for (const l of [lines[i], lines[i + 1] || '']) {
+          const m = l.replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, ' ').match(new RegExp(String.raw`\b${TIME}`, 'i'));
+          const t = m && m[2] !== undefined ? readTime(m) : null;
+          if (t) return `${readDate(l, now) || day}T${t}`;
+        }
+      }
+      return null;
+    };
+    out.signedAt = near(/\b(?:issued|issue|signed|valid\s+from|from|start(?:ed)?|commence)/i);
+    out.closedAt = near(/\b(?:closed|closing|completed|completion|cancell?ed|cancellation|returned|finished)/i);
+    if (out.location) out.job = out.job ? `${out.job}, ${out.location}` : out.location;
+    delete out.location;
+    for (const k of Object.keys(out)) if (!out[k]) delete out[k];
+    return out;
+  }
+
+  // Spoken: "Hot work, welding rail bracket on the main deck, signed at 0930"
+  const s = src.trim();
+  const signedAt = spokenStamp(s, 'signed|issued|opened|started', now);
+  const closedAt = spokenStamp(s, 'closed|completed|finished|cancell?ed', now);
+  if (signedAt) out.signedAt = signedAt;
+  if (closedAt) out.closedAt = closedAt;
+  let rest = s
+    .replace(new RegExp(String.raw`\b(?:signed|issued|opened|started|closed|completed|finished|cancell?ed)\b(?:\s+(?:it|the permit|on|at|by|time|was|is))*\s*(?:now|right now|just now|${TIME})?\s*(?:yesterday|today)?`, 'gi'), ' ')
+    .replace(/\bpermit\b/gi, ' ')
+    .replace(/\bnumber\s+(\d)/gi, 'No\u2024 $1');
+  for (const [, re] of TYPE_WORDS) {
+    rest = rest.replace(new RegExp(re.source, 'i'), (w) => (/^(?:welding|grinding|burning|gas\s+cutting)$/i.test(w) ? w : ' '));
+  }
+  const job = rest.replace(/\s*[,.;]+\s*/g, ', ').replace(/\s+/g, ' ').replace(/^[\s,]*(?:for|job|work)?\s*[:,]?\s*/i, '').replace(/[\s,]+(?:and)?$/i, '').replace(/^[\s,]+|[\s,]+$/g, '');
+  if (job) out.job = job.replace(/\u2024/g, '.').replace(/[\s,]+and$/i, '').replace(/^and[\s,]+/i, '');
+  return out;
+}

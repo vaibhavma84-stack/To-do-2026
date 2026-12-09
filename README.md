@@ -297,7 +297,20 @@ npm test                      # unit tests (Node 20+)
 
 ## Permits
 
-Main screen → **Permits** → **+**. Enter the type (HW – hot work, ESE – enclosed space entry, WAH – working at height, CW – cold work, PT – pressure testing…), number, job, place, the time you **signed** it and the time you **closed** it (**Now** fills the current time). Each signing counts as half an hour of work for the Chief Officer and shows as **P** in Work & Rest. The app tells you if you were **resting** at that time by your work & rest record (shown in red). **Export** gives a spreadsheet (CSV).
+Main screen → **Permits** → **+**. Three ways to fill it in:
+
+- **Say it**: e.g. “Hot work, welding rail bracket on main deck, signed at 0930”. You can add “closed at 1600”, or open the permit later and tap **Now** under Closed.
+- **Scan the permit** (Android app): take a photo of the permit and the app reads the type, the work and the times, on the phone, with no internet. In the web app, use Google Lens → Text → Copy and paste.
+- Type it.
+
+Check what was filled in, then **Save**.
+
+- **Permit numbers are set by the app.** Each type counts 1, 2, 3… in the order signed, from 1 each year. If you missed one and put it in later with its real time, it takes its place and the later numbers move up by one. Tap **Numbers** to start a type from another number.
+- **Short names:** HW hot work, ESE enclosed space entry, WAH working at height, CW cold work, PT pressure testing.
+- **Work & Rest:** the signed and closed times each count as half an hour of work for the Chief Officer and show as **P**. The app tells you (in red) if you were resting at that time.
+- **Export** gives the log as a spreadsheet: number, type, work, signed and closed date and time.
+
+In the Android app, **Take a photo of the Statement of Facts** reads the SOF times the same way.
 
 ## Drills
 
