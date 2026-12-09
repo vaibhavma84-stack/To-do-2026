@@ -1,7 +1,7 @@
 {
   "name": "To-do 2026",
   "short_name": "To-do 2026",
-  "description": "A ship-focused to-do app for iPhone and Android that works offline and keeps everything on your phone.",
+  "description": "A ship-focused to-do app for iPhone and Android that works offline. Designed by C/O Vaibhav.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -101,6 +101,7 @@ function parseHash() {
 // Android: the Back button (or gesture) closes an open sheet instead of leaving the page.
 const ANDROID = /Android/i.test(navigator.userAgent);
 const BRIDGE = window.AndroidBridge || null; // inside the Android app
+const CREDIT = 'Designed by C/O Vaibhav';
 const PHONE = ANDROID ? 'phone' : 'iPhone';
 let backPending = false;
 let hashAfterBack = null;
@@ -613,7 +614,8 @@ function homeView() {
     <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}${row('rest', 0, restWarnings())}${row('crew')}</nav>
     <nav class="group">${row('logbook')}${row('trash')}</nav>
     ${lists ? `<section class="lists">${lists}</section>` : ''}
-    <button type="button" class="new-list" data-act="newList">${icon('plus')}<span>New List</span></button>`;
+    <button type="button" class="new-list" data-act="newList">${icon('plus')}<span>New List</span></button>
+    <p class="credit">To-do 2026 · ${CREDIT}</p>`;
 }
 
 // Weekly backup reminder: a full backup more than 7 days old (or none yet, once there is
@@ -1119,6 +1121,7 @@ function briefingText() {
     b.jobsOverdue.length || b.jobsWeek.length ? `\nShipPalm jobs: ${b.jobsOverdue.length} overdue, ${b.jobsWeek.length} due in the next 7 days` : '',
     part('Overdue jobs', b.jobsOverdue),
     part('Coming up this week', b.week),
+    `\n— To-do 2026 · ${CREDIT}`,
   ].filter(Boolean).join('\n');
 }
 
@@ -1605,7 +1608,7 @@ function settingsView() {
     <p class="hint">Everything is stored only on this ${PHONE}. A reminder shows on the main screen when the last full backup is more than a week old. Save it to ${ANDROID ? 'Google Drive or Files' : 'Files or iCloud Drive'}.</p>
     <h2 class="section">Data</h2>
     <div class="card"><button type="button" class="srow danger" data-act="eraseAll">${icon('trash')}<span>Erase all data</span></button></div>
-    <p class="hint">${plural(d.tasks.length, 'to-do')} · ${plural(d.projects.length, 'project')} · ${plural(d.areas.length, 'area')}<br>To-do 2026 · version 1.2 (8 Dec 2026)</p>`;
+    <p class="hint">${plural(d.tasks.length, 'to-do')} · ${plural(d.projects.length, 'project')} · ${plural(d.areas.length, 'area')}<br>To-do 2026 · version 1.3 (9 Dec 2026)<br><b>${CREDIT}</b></p>`;
 }
 
 function notificationRow() {
