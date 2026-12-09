@@ -13,6 +13,13 @@ phone. There is no account, no server, and nothing is uploaded.
 Use it from the Home Screen icon rather than a Safari tab. iOS can clear data for
 websites you haven't visited in a while, but not for apps added to the Home Screen.
 
+## Works without internet
+
+Once opened once with internet, the app opens straight from the copy saved on the phone, at
+once, with no internet or a slow satellite link. Everything you enter stays on the phone. When
+there is internet, a newer version is saved in the background and the app switches to it.
+The Android APK carries the app inside it, so it never needs internet at all.
+
 ## Install on Android
 
 1. Open the app's web address in **Chrome**.

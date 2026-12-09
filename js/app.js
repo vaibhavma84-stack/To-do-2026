@@ -2714,6 +2714,16 @@ navigator.storage?.persist?.().catch(() => {});
 
 if ('serviceWorker' in navigator && !BRIDGE) {
   navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('Offline mode unavailable', e));
+  // A new version has been saved on the phone: switch to it now, or, with something open,
+  // the next time the app comes back to the screen.
+  const hadController = !!navigator.serviceWorker.controller;
+  let updatePending = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || updatePending) return;
+    updatePending = true;
+    if (!stack.length) location.reload();
+  });
+  document.addEventListener('visibilitychange', () => { if (updatePending && document.visibilityState === 'visible') location.reload(); });
 }
 
 // For testing in a browser console.
