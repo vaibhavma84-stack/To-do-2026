@@ -9,6 +9,8 @@ import { track, mergeData, snapshot, SYNC_SETTINGS } from './sync.js';
 
 export const STORAGE_KEY = 'todo2026.v1';
 
+const fmtDay = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
 // capsWords: words always written a set way (see text.js).
@@ -16,7 +18,7 @@ export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().to
 // templates: saved checklists, [{ id, title, items: [text] }].
 // portLog: one entry per port call (see LOG_FIELDS).
 export const emptyData = () => ({
-  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [], portLog: [], work: [], crew: [], crewDays: {}, permits: [],
+  version: 1, tasks: [], projects: [], areas: [], tags: [], templates: [], portLog: [], work: [], crew: [], crewDays: {}, permits: [], workDone: [], workDoneOff: [],
   settings: {
     theme: 'system', installHintDismissed: false,
     capsWords: [...DEFAULT_CAPS], capsMeanings: { ...DEFAULT_MEANINGS }, capsApplied: true,
@@ -39,6 +41,7 @@ export const BACKUP_PARTS = {
   portlog: { label: 'Port Log', note: 'with SOFs, documents and LOPs', keys: ['portLog'] },
   crew: { label: 'Crew and work & rest hours', keys: ['crew', 'crewDays', 'work'] },
   permits: { label: 'Permits', keys: ['permits'] },
+  workdone: { label: 'Work done', note: 'with photos', keys: ['workDone', 'workDoneOff'] },
 };
 
 const taskDefaults = () => ({
@@ -78,7 +81,7 @@ export function normalize(d) {
   const base = emptyData();
   if (!d || typeof d !== 'object') return base;
   const out = { ...base, ...d };
-  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog', 'work', 'crew', 'permits']) if (!Array.isArray(out[k])) out[k] = [];
+  for (const k of ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog', 'work', 'crew', 'permits', 'workDone', 'workDoneOff']) if (!Array.isArray(out[k])) out[k] = [];
   out.portLog = out.portLog.filter((e) => e && e.id).map((e) => {
     // Entries from before arrival and departure dates had one date: the arrival.
     const { date, ...rest } = e;
@@ -865,7 +868,8 @@ export class Store {
   photoIds(parts = null) {
     const d = this.data;
     const want = (p) => !parts || parts.includes(p);
-    return [...(want('todos') ? d.tasks : []), ...(want('portlog') ? [...d.portLog, ...d.portLog.flatMap((e) => e.docs || [])] : [])].flatMap((x) => x.photos || []);
+    return [...(want('todos') ? d.tasks : []), ...(want('portlog') ? [...d.portLog, ...d.portLog.flatMap((e) => e.docs || [])] : []),
+      ...(want('workdone') ? d.workDone || [] : [])].flatMap((x) => x.photos || []);
   }
 
   // The data for a backup of some parts (all of them: the whole store as it is).
@@ -880,6 +884,37 @@ export class Store {
   }
 
   // Restore a backup of some parts: those parts are replaced, the rest stays.
+  // ---- Work done (the weekly report) ----
+  // workDone: jobs added for the report, [{ id, date, text, photos }].
+  // workDoneOff: lines left out of the report, [{ id: 'YYYY-MM-DD|key' }].
+
+  saveWorkDone(fields) {
+    const j = { date: this.today(), text: '', photos: [], ...fields };
+    j.text = this.caps((j.text || '').trim());
+    if (!j.id) { j.id = uid(); j.createdAt = Date.now(); this.data.workDone.push(j); }
+    else this.data.workDone = this.data.workDone.map((x) => (x.id === j.id ? j : x));
+    this.save();
+    return j;
+  }
+
+  deleteWorkDone(id) {
+    this.data.workDone = this.data.workDone.filter((x) => x.id !== id);
+    this.save();
+  }
+
+  workLineOff(day, key) { return this.data.workDoneOff.some((x) => x.id === `${day}|${key}`); }
+
+  toggleWorkLine(day, key) {
+    const id = `${day}|${key}`;
+    this.data.workDoneOff = this.workLineOff(day, key) ? this.data.workDoneOff.filter((x) => x.id !== id) : [...this.data.workDoneOff, { id }];
+    this.save();
+  }
+
+  // To-dos ticked done on a day (not in the Trash).
+  doneOn(day) {
+    return this.data.tasks.filter((t) => t.status === 'completed' && t.completedAt && !t.trashed && fmtDay(t.completedAt) === day);
+  }
+
   // ---- Two phones ----
 
   // What goes to the other phone: everything but the settings that belong to this phone.

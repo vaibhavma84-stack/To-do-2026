@@ -126,3 +126,35 @@ export async function importPhotos(map) {
   }
   return entries.length;
 }
+
+// Files kept on this phone only (the work done report's format), apart from the photos.
+const FDB = 'todo2026-files';
+let fdbp = null;
+function fdb() {
+  if (!fdbp) {
+    fdbp = new Promise((resolve, reject) => {
+      const r = indexedDB.open(FDB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('files');
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+  }
+  return fdbp;
+}
+export async function saveFile(key, value) {
+  const d = await fdb();
+  return new Promise((resolve, reject) => {
+    const t = d.transaction('files', 'readwrite');
+    if (value == null) t.objectStore('files').delete(key); else t.objectStore('files').put(value, key);
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+  });
+}
+export async function getFile(key) {
+  const d = await fdb();
+  return new Promise((resolve, reject) => {
+    const r = d.transaction('files').objectStore('files').get(key);
+    r.onsuccess = () => resolve(r.result || null);
+    r.onerror = () => reject(r.error);
+  });
+}

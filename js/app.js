@@ -9,7 +9,9 @@ import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from 
 import { readXlsx, isXlsx } from './xlsx.js';
 import { parseSOF, sortSOF, lopReport, DOC_TYPES, docTypeOf, groupPages, PERMIT_TYPES, PERMIT_FULL, parsePermit, permitTitle as permitTitleOf, stationOps, mooringOps } from './sof.js';
 import { dayReport, reportFor, slotRanges, hm } from './rest.js';
-import { addPhoto, getPhoto, deletePhoto, photoURL, showPhotos, cleanUp, exportPhotos, importPhotos } from './photos.js';
+import { weekOf, daysOf, dayParts, autoLines, DAILY_DEFAULT } from './workdone.js';
+import { buildReport, makeTemplate, PHOTO_CX, PHOTO_CY } from './docx.js';
+import { saveFile, getFile, addPhoto, getPhoto, deletePhoto, photoURL, showPhotos, cleanUp, exportPhotos, importPhotos } from './photos.js';
 import { MANIFOLD_CHOICES, OPERATIONS, SIDES, CARGO_TEMPS, logCSV, sortedLog, isEmptyEntry, stayLabel, callState } from './portlog.js';
 
 // ---------- setup ----------
@@ -39,6 +41,7 @@ const VIEWS = {
   checklists: { title: 'Checklists', icon: 'checklist' },
   portlog: { title: 'Port Log', icon: 'anchor' },
   permits: { title: 'Permits', icon: 'permit' },
+  workdone: { title: 'Work Done Report', icon: 'photo' },
   rest: { title: 'Work & Rest Hours', icon: 'clock' },
   crew: { title: 'Crew', icon: 'person' },
 };
@@ -614,7 +617,7 @@ function homeView() {
     ${store.saveError ? '<div class="warn">Your changes could not be saved on this phone. Free some storage, then try again.</div>' : ''}
     <nav class="group">${row('briefing')}${row('inbox', c.inbox)}</nav>
     <nav class="group">${row('today', c.today, c.due)}${row('upcoming')}${row('anytime')}${row('someday')}</nav>
-    <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}${row('permits', d.permits.length)}${row('rest', 0, restWarnings())}${row('crew')}</nav>
+    <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}${row('workdone', weekJobs())}${row('permits', d.permits.length)}${row('rest', 0, restWarnings())}${row('crew')}</nav>
     <nav class="group">${row('logbook')}${row('trash')}</nav>
     ${lists ? `<section class="lists">${lists}</section>` : ''}
     <button type="button" class="new-list" data-act="newList">${icon('plus')}<span>New List</span></button>
@@ -1102,6 +1105,212 @@ function restCSV(days = 31) {
   }
   const cell = (v) => (/[",\n\r;]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
   return '﻿' + rows.map((x) => x.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
+// ---------- work done report ----------
+
+const wdWeek = () => weekOf(S.wdDay || store.today());
+const wdDefaultDay = () => { const w = wdWeek(); const t = store.today(); return t >= w.start && t <= w.end ? t : w.start; };
+const weekJobs = () => { const w = weekOf(store.today()); return data().workDone.filter((j) => j.date >= w.start && j.date <= w.end).length; };
+
+// Everything in the report for one day: [{ key, text, bold, kind: 'auto'|'todo'|'job', off, item }].
+function wdLines(day) {
+  const d = data();
+  const auto = autoLines(day, { calls: d.portLog, drills: d.work.filter((w) => w.drill && (w.who || 'co') === 'co'), daily: d.settings.workDoneDaily, inPort: store.portCallOn(day) })
+    .map((l) => ({ ...l, kind: 'auto' }));
+  const jobs = d.workDone.filter((j) => j.date === day).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map((j) => ({ key: `job-${j.id}`, text: j.text, kind: 'job', item: j }));
+  const todos = store.doneOn(day).map((t) => ({ key: `todo-${t.id}`, text: t.title, kind: 'todo', item: t }));
+  return [...auto, ...jobs, ...todos].map((l) => ({ ...l, off: l.kind !== 'job' && store.workLineOff(day, l.key) }));
+}
+
+function workDoneView() {
+  const w = wdWeek();
+  const today = store.today();
+  const head = `${D.parse(w.start).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${D.parse(w.end).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  let h = topbar('') + viewTitle('workdone')
+    + `<div class="wd-week"><button type="button" class="icon-btn" data-act="wdWeek" data-n="-7" aria-label="Week before">${icon('back')}</button><span><b>Week ${w.week}</b><br><span class="muted small">${esc(head)}</span></span><button type="button" class="icon-btn wd-next" data-act="wdWeek" data-n="7" aria-label="Week after" ${w.end >= today ? 'disabled' : ''}>${icon('chevron')}</button></div>`;
+  let photos = 0;
+  for (const day of daysOf(w)) {
+    if (day > today) break;
+    const lines = wdLines(day);
+    h += `<h2 class="section">${esc(D.parse(day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))}</h2><div class="card">`;
+    for (const l of lines) {
+      const ph = l.item?.photos?.length || 0;
+      if (!l.off) photos += ph;
+      const sub = l.kind === 'todo' ? 'To-do ticked done' : l.kind === 'job' ? '' : 'Written by the app';
+      h += l.kind === 'job'
+        ? `<button type="button" class="srow wd-line" data-act="wdJob" data-id="${l.item.id}">${icon('check', 'c-portlog')}<span>${esc(l.text) || '<span class="muted">No text</span>'}${ph ? `<br><span class="muted small">${plural(ph, 'photo')}</span>` : ''}</span>${icon('chevron', 'chev')}</button>`
+        : `<button type="button" class="srow wd-line ${l.off ? 'wd-off' : ''}" data-act="wdLine" data-day="${day}" data-key="${esc(l.key)}">${icon(l.off ? 'x' : 'check', l.off ? 'c-muted' : 'c-portlog')}<span class="${l.bold ? 'wd-bold' : ''}">${esc(l.text)}<br><span class="muted small">${sub}${ph ? ` · ${plural(ph, 'photo')}` : ''}${l.off ? ' · left out' : ''}</span></span></button>`;
+    }
+    h += `<button type="button" class="srow" data-act="wdAdd" data-day="${day}">${icon('plus', 'c-portlog')}<span>Add a job done</span></button></div>`;
+  }
+  h += `<div class="card"><button type="button" class="srow" data-act="wdMake">${icon('download', 'c-portlog')}<span><b>Make the Word report</b><br><span class="muted small">Week ${w.week}${photos ? ` · ${plural(photos, 'photo')}` : ''}</span></span></button>
+    <button type="button" class="srow" data-act="wdFormat">${icon('notes', 'c-muted')}<span>Report format<br><span class="muted small wd-fmt">${data().settings.wdFormatName ? esc(data().settings.wdFormatName) : 'Choose your last report (Word file)'}</span></span>${icon('chevron', 'chev')}</button>
+    <button type="button" class="srow" data-act="wdDaily">${icon('repeat', 'c-muted')}<span>Lines written every day</span>${icon('chevron', 'chev')}</button></div>
+    <p class="hint">Tap a line written by the app to leave it out of the report (tap again to put it back). Jobs you add go in with their photos, 2 by 2, as in your report. To-dos ticked done that day are put in too, with their photos.</p>`;
+  return h;
+}
+
+function openWorkJob(id, day) {
+  const old = id ? data().workDone.find((x) => x.id === id) : null;
+  const j = old ? { ...old, photos: [...(old.photos || [])] } : { date: day || store.today(), text: '', photos: [] };
+  let saved = false;
+  const html = () => `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">${old ? 'Job Done' : 'Add Job Done'}</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
+    <div class="card lcard"><label class="lf"><span class="lf-label">Date</span><input type="date" class="wj-date" value="${esc(j.date)}"></label></div>
+    <div class="qe-row wj-row"><textarea class="in-field wj-text" rows="3" placeholder="What was done, e.g. Greasing of gangway wire port and stbd side carried out">${esc(j.text)}</textarea>${micBtn()}</div>
+    <h2 class="section">Photos</h2>
+    <div class="wj-photos">${photoStrip(j.photos, { add: true })}</div>
+    <p class="hint">Usually 4: they go in the report 2 by 2 with the job written under them.</p>
+    ${old ? `<div class="card"><button type="button" class="srow danger" data-x="del">${icon('trash')}<span>Delete job</span></button></div>` : ''}`;
+  const read = (el) => { j.date = el.querySelector('.wj-date').value || j.date; j.text = el.querySelector('.wj-text').value; };
+  openSheet({
+    cls: 'editor',
+    html: html(),
+    onClose: () => { if (!saved) dropUnused(j.photos.filter((p) => !(old?.photos || []).includes(p))); },
+    mount: (el, sh) => {
+      showPhotos(el);
+      el.addEventListener('change', async (ev) => {
+        if (!ev.target.matches('[data-photo-add]')) return;
+        read(el);
+        j.photos = [...j.photos, ...(await savePicked(ev.target))];
+        sh.refresh(html());
+        showPhotos(el);
+      });
+      el.addEventListener('click', (ev) => {
+        const ph = ev.target.closest('[data-photo]');
+        if (ph) {
+          read(el);
+          const pid = ph.dataset.photo;
+          return viewPhoto(pid, () => { j.photos = j.photos.filter((x) => x !== pid); sh.refresh(html()); showPhotos(el); });
+        }
+        const b = ev.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x === 'mic') return dictate(el.querySelector('.wj-text'), b);
+        if (b.dataset.x === 'cancel') return sh.close();
+        if (b.dataset.x === 'del') return confirmSheet('Delete this job and its photos?', 'Delete', () => { saved = true; sh.close(); store.deleteWorkDone(id); dropUnused(j.photos); });
+        read(el);
+        if (!j.text.trim() && !j.photos.length) return toast('Write what was done');
+        saved = true;
+        sh.close();
+        const gone = (old?.photos || []).filter((p) => !j.photos.includes(p));
+        store.saveWorkDone(j);
+        dropUnused(gone);
+        toast(old ? 'Job saved' : 'Job added');
+      });
+    },
+  });
+}
+
+function openWorkDaily() {
+  const cur = { ...DAILY_DEFAULT, ...(data().settings.workDoneDaily || {}) };
+  const box = (k, label) => `<h2 class="section">${label}</h2><textarea class="in-field wdd-${k}" rows="${Math.max(2, cur[k].length + 1)}" data-nocaps="1">${esc(cur[k].join('\n'))}</textarea>`;
+  openSheet({
+    cls: 'editor',
+    html: `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">Every Day</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
+      <p class="hint">One line each. The app writes these for each day of the report, as the day was: at sea, in port (from the port log) or at anchor (from the Statement of Facts).</p>
+      ${box('all', 'Every day')}${box('sea', 'At sea (and arrival / departure days)')}${box('port', 'In port')}${box('anchor', 'At anchor')}
+      <div class="card"><button type="button" class="srow" data-x="reset">${icon('restore', 'c-muted')}<span>Back to the usual lines</span></button></div>`,
+    mount: (el, sh) => {
+      el.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x === 'cancel') return sh.close();
+        if (b.dataset.x === 'reset') { store.setSetting('workDoneDaily', null); return sh.close(); }
+        const v = {};
+        for (const k of ['all', 'sea', 'port', 'anchor']) v[k] = el.querySelector(`.wdd-${k}`).value.split('\n').map((x) => x.trim()).filter(Boolean);
+        store.setSetting('workDoneDaily', v);
+        sh.close();
+      });
+    },
+  });
+}
+
+function openWorkFormat() {
+  const name = data().settings.wdFormatName;
+  openSheet({
+    cls: 'editor',
+    html: `<div class="sheet-bar"><span></span><span class="sheet-title">Report Format</span><button type="button" class="text-btn strong" data-x="close">Done</button></div>
+      <p class="hint">Choose one of your weekly reports (the Word file). The app makes the new report like it: the same header with the logo and the ship's name, the same page and lines; only the week, the days and the photos change. The file is kept on this ${PHONE} only.</p>
+      <div class="card"><label class="srow">${icon('upload', 'c-portlog')}<span>${name ? 'Choose another report' : 'Choose your report'}<br><span class="muted small">${name ? `Now: ${esc(name)}` : 'A .docx file'}</span></span><input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="wf-file" hidden></label>
+      ${name ? `<button type="button" class="srow danger" data-x="clear">${icon('trash')}<span>Use the plain format instead</span></button>` : ''}</div>
+      ${name ? '' : '<p class="hint">Without one, a plain report is made with the same layout and “DECK WEEKLY WORKDONE REPORT” at the top.</p>'}`,
+    mount: (el, sh) => {
+      el.querySelector('.wf-file').addEventListener('change', async (ev) => {
+        const f = ev.target.files[0];
+        ev.target.value = '';
+        if (!f) return;
+        try {
+          const t = await makeTemplate(await f.arrayBuffer());
+          await saveFile('wdTemplate', new Blob([t.bytes]));
+          store.setSetting('wdFormatName', f.name.replace(/\.docx$/i, ''));
+          sh.close();
+          toast('Report format saved');
+        } catch { toast('That is not a Word (.docx) file'); }
+      });
+      el.addEventListener('click', async (ev) => {
+        const b = ev.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x === 'clear') { await saveFile('wdTemplate', null); store.setSetting('wdFormatName', null); }
+        sh.close();
+      });
+    },
+  });
+}
+
+// A photo cut to the report's frame (the middle of it), as JPEG bytes.
+async function framedJpeg(id) {
+  const p = await getPhoto(id).catch(() => null);
+  if (!p?.full) return null;
+  const bmp = await createImageBitmap(p.full);
+  const want = PHOTO_CX / PHOTO_CY;
+  let sw = bmp.width;
+  let sh = bmp.height;
+  if (sw / sh > want) sw = Math.round(sh * want); else sh = Math.round(sw / want);
+  const W = Math.min(1000, sw);
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = Math.round(W / want);
+  c.getContext('2d').drawImage(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+  const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.8));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function makeWorkDoneReport() {
+  const w = wdWeek();
+  const today = store.today();
+  const days = [];
+  const jobs = [];
+  for (const day of daysOf(w)) {
+    if (day > today) break;
+    const lines = wdLines(day).filter((l) => !l.off && l.text);
+    days.push({ parts: dayParts(day), lines: lines.map((l) => ({ text: l.text, bold: l.bold })) });
+    for (const l of lines) if (l.item?.photos?.length) jobs.push({ text: l.text, ids: l.item.photos });
+  }
+  if (!days.some((d) => d.lines.length)) return toast('Nothing in this week yet');
+  const all = jobs.reduce((n, j) => n + j.ids.length, 0);
+  toast(all ? `Making the report with ${plural(all, 'photo')}…` : 'Making the report…');
+  for (const j of jobs) j.photos = (await Promise.all(j.ids.map((id) => framedJpeg(id).catch(() => null)))).filter(Boolean);
+  const tpl = await getFile('wdTemplate').catch(() => null);
+  const bytes = await buildReport({ week: w.week, from: dayParts(w.start), to: dayParts(w.end), ship: data().settings.shipName || '', days, jobs },
+    tpl ? new Uint8Array(await tpl.arrayBuffer()) : null);
+  const f = dayParts(w.start);
+  const t = dayParts(w.end);
+  const name = `${w.week}. Deck Weekly Work done Report - Week ${w.week} (${f.num}${f.suf} ${f.month} ${f.year} - ${t.num}${t.suf} ${t.month} ${t.year}).docx`;
+  const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  openSheet({
+    cls: 'picker',
+    html: `<div class="sheet-bar"><span></span><span class="sheet-title">Report Ready</span><button type="button" class="text-btn strong" data-x="close">Done</button></div>
+      <p class="hint">${esc(name)}<br>${(bytes.length / 1048576).toFixed(1)} MB</p>
+      <div class="card"><button type="button" class="srow" data-x="send">${icon('share', 'c-portlog')}<span>Send (email, WhatsApp…)</span></button>
+      <button type="button" class="srow" data-x="save">${icon('download', 'c-portlog')}<span>Save on this ${PHONE}${ANDROID || BRIDGE ? ' (Downloads)' : ''}</span></button></div>`,
+    mount: (el, sh) => el.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-x]');
+      if (!b) return;
+      if (b.dataset.x === 'close') return sh.close();
+      const ok = await shareFile(blob, name, blob.type, { save: b.dataset.x === 'save' });
+      if (b.dataset.x === 'save') toast(ok === false ? 'Could not save the report' : 'Report saved in Downloads');
+    }),
+  });
 }
 
 // ---------- permits ----------
@@ -1983,6 +2192,7 @@ function render() {
       case 'rest': html = restView(r.id); break;
       case 'crew': html = crewView(r.id); break;
       case 'permits': html = permitsView(); break;
+      case 'workdone': html = workDoneView(); break;
       default: html = homeView();
     }
   } catch (e) {
@@ -2917,6 +3127,13 @@ const actions = {
   drillAdd: () => openDrill(D.isDate(S.route.id) ? S.route.id : store.today()),
   permitOpen: (b) => openPermit(b.dataset.id),
   permitStart: () => openPermitStart(),
+  wdWeek: (b) => { S.wdDay = D.addDays(wdWeek().start, Number(b.dataset.n)); render(); },
+  wdLine: (b) => store.toggleWorkLine(b.dataset.day, b.dataset.key),
+  wdAdd: (b) => openWorkJob(null, b.dataset.day),
+  wdJob: (b) => openWorkJob(b.dataset.id),
+  wdDaily: () => openWorkDaily(),
+  wdFormat: () => openWorkFormat(),
+  wdMake: () => makeWorkDoneReport().catch((e) => { console.error(e); toast('Could not make the report'); }),
   permitExport: () => shareFile(permitsCSV(), `permits-${store.today()}.csv`, 'text/csv'),
   restWho: (b) => { S.restWho = b.dataset.who; render(); },
   restOf: (b) => { S.restWho = b.dataset.id; go('rest'); },
@@ -3099,6 +3316,7 @@ fab.addEventListener('click', () => {
   if (S.route.view === 'checklists') editTemplate();
   else if (S.route.view === 'portlog') openLog(null);
   else if (S.route.view === 'permits') openPermit(null);
+  else if (S.route.view === 'workdone') openWorkJob(null, wdDefaultDay());
   else if (S.route.view === 'rest') openWork(null, D.isDate(S.route.id) ? S.route.id : store.today());
   else newTask(defaultsForRoute());
 });

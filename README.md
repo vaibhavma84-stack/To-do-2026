@@ -329,3 +329,11 @@ Settings → **Sync with the other phone**. Give each phone a name (e.g. *My pho
 3. Then do the same the other way, so both phones are the same.
 
 Both phones keep everything: what is new on either phone goes onto the other; where the same thing was changed on both, the newer change is kept. This goes down to each part of a to-do or a port call: an SOF added on one phone and a document added on the other to the same port call are both kept, and so are photos added to a job on one phone while it is ticked done on the other; what was deleted on one phone is deleted on the other. Photos go too (untick *Send photos too* for a smaller file). Theme and backup reminders stay each phone's own. A full backup file can be received the same way: it adds what is missing without deleting anything.
+
+## Work Done Report
+
+Lists → Work Done Report. Once on each phone, tap **Report format** and choose last week's
+Word report: the app keeps its header and logo and fills in the new week. The lines written
+every day (watches, housekeeping, pilot ladder, mooring, hoses, drills) come from the port log
+and drills; tap one to leave it out. Add the jobs done with their photos (4 per job, 2 by 2),
+then tap **Make the Word report** and send or save it. Your report stays on the phone only.

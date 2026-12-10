@@ -590,3 +590,13 @@ body.dragging .evening-wrap.is-empty { display: block; }
 /* Sync */
 .sy-ph { display: flex; gap: 10px; align-items: center; padding: 4px 6px 0; font-size: 15px; }
 .sync-note { border: 1px solid var(--accent); }
+
+/* Work done report */
+.wd-week { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: center; margin: 4px 0 6px; }
+.wd-week .icon-btn[disabled] { opacity: .3; }
+.wd-off > span { text-decoration: line-through; opacity: .55; }
+.wd-off .small { text-decoration: none; }
+.wd-bold { font-weight: 600; }
+.wj-row { display: flex; gap: 8px; align-items: flex-start; }
+.wj-row textarea { flex: 1; }
+.c-workdone { color: #0e7c86; }
