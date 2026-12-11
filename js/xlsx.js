@@ -65,24 +65,35 @@ export function isXlsx(buf) {
   return b[0] === 0x50 && b[1] === 0x4b;
 }
 
-export async function readXlsx(buf) {
+// Every sheet: [{ name, rows }], in workbook order.
+export async function readXlsxSheets(buf) {
   const files = unzip(buf);
-  let sheetPath = 'xl/worksheets/sheet1.xml';
-  try {
-    const wb = await files['xl/workbook.xml']();
-    const rels = await files['xl/_rels/workbook.xml.rels']();
-    const first = wb.match(/<sheet\b[^>]*>/);
-    const rid = first && attr(first[0], 'r:id');
-    const rel = rid && [...rels.matchAll(/<Relationship\b[^>]*>/g)].map((m) => m[0]).find((r) => attr(r, 'Id') === rid);
-    const target = rel && attr(rel, 'Target');
-    if (target) sheetPath = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`;
-  } catch { /* use sheet1 */ }
-  if (!files[sheetPath]) sheetPath = Object.keys(files).find((f) => /^xl\/worksheets\/[^/]+\.xml$/.test(f));
-  if (!sheetPath) throw new Error('no sheet');
   const shared = files['xl/sharedStrings.xml']
     ? [...(await files['xl/sharedStrings.xml']()).matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => texts(m[1]))
     : [];
-  const xml = await files[sheetPath]();
+  let list = [];
+  try {
+    const wb = await files['xl/workbook.xml']();
+    const rels = [...(await files['xl/_rels/workbook.xml.rels']()).matchAll(/<Relationship\b[^>]*>/g)].map((m) => m[0]);
+    for (const m of wb.matchAll(/<sheet\b[^>]*>/g)) {
+      const rel = rels.find((r) => attr(r, 'Id') === attr(m[0], 'r:id'));
+      const target = rel && attr(rel, 'Target');
+      if (target) list.push({ name: attr(m[0], 'name') || '', path: target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}` });
+    }
+  } catch { /* below */ }
+  list = list.filter((x) => files[x.path]);
+  if (!list.length) list = Object.keys(files).filter((f) => /^xl\/worksheets\/[^/]+\.xml$/.test(f)).sort().map((path) => ({ name: '', path }));
+  if (!list.length) throw new Error('no sheet');
+  const out = [];
+  for (const x of list) out.push({ name: x.name, rows: sheetRows(await files[x.path](), shared) });
+  return out;
+}
+
+export async function readXlsx(buf) {
+  return (await readXlsxSheets(buf))[0].rows;
+}
+
+function sheetRows(xml, shared) {
   const rows = [];
   for (const rm of xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
     const row = [];

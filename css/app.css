@@ -600,3 +600,9 @@ body.dragging .evening-wrap.is-empty { display: block; }
 .wj-row { display: flex; gap: 8px; align-items: flex-start; }
 .wj-row textarea { flex: 1; }
 .c-workdone { color: #0e7c86; }
+.c-certs { color: #1d4ed8; }
+.c-amber { color: #b45309; }
+.cert-find { margin: 4px 0 8px; }
+.cert-head { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; text-align: left; cursor: pointer; }
+.cert-head span:first-of-type { flex: 1; }
+.cert-row[hidden], .cert-cat[hidden] { display: none; }

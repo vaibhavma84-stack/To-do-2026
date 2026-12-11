@@ -6,7 +6,8 @@ import { setupGestures } from './gestures.js';
 import { fixCaps, splitJobs, cleanJob } from './text.js';
 import { matchTemplate } from './templates.js';
 import { parseCSV, findHeader, guessColumns, buildJobs, isClosed, FIELDS } from './importer.js';
-import { readXlsx, isXlsx } from './xlsx.js';
+import { readXlsx, readXlsxSheets, isXlsx } from './xlsx.js';
+import { readCerts, certStatus, nextDue, termLabel, expiryFromTerm } from './certs.js';
 import { parseSOF, sortSOF, lopReport, DOC_TYPES, docTypeOf, groupPages, PERMIT_TYPES, PERMIT_FULL, parsePermit, permitTitle as permitTitleOf, stationOps, mooringOps } from './sof.js';
 import { dayReport, reportFor, slotRanges, hm } from './rest.js';
 import { weekOf, daysOf, dayParts, autoLines, DAILY_DEFAULT } from './workdone.js';
@@ -41,6 +42,7 @@ const VIEWS = {
   checklists: { title: 'Checklists', icon: 'checklist' },
   portlog: { title: 'Port Log', icon: 'anchor' },
   permits: { title: 'Permits', icon: 'permit' },
+  certs: { title: 'Certificates', icon: 'cert' },
   workdone: { title: 'Work Done Report', icon: 'photo' },
   rest: { title: 'Work & Rest Hours', icon: 'clock' },
   crew: { title: 'Crew', icon: 'person' },
@@ -90,6 +92,8 @@ const ICONS = {
   bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
   select: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.5 9.5"/>',
   person: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  cert: '<circle cx="12" cy="9" r="5.5"/><path d="m9 14-1.5 7.5L12 19l4.5 2.5L15 14"/><path d="m9.8 9 1.6 1.6 3-3"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
   permit: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/><path d="M4.5 9.5 6 11l2.5-3"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
   anchor: '<circle cx="12" cy="5" r="2"/><path d="M12 7v14M8 10h8M4.5 13.5A7.5 7.5 0 0 0 12 21a7.5 7.5 0 0 0 7.5-7.5"/><path d="m3 15 1.5-1.5L6 15M18 15l1.5-1.5L21 15"/>',
@@ -617,7 +621,7 @@ function homeView() {
     ${store.saveError ? '<div class="warn">Your changes could not be saved on this phone. Free some storage, then try again.</div>' : ''}
     <nav class="group">${row('briefing')}${row('inbox', c.inbox)}</nav>
     <nav class="group">${row('today', c.today, c.due)}${row('upcoming')}${row('anytime')}${row('someday')}</nav>
-    <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}${row('workdone', weekJobs())}${row('permits', d.permits.length)}${row('rest', 0, restWarnings())}${row('crew')}</nav>
+    <nav class="group">${row('checklists', d.templates.length)}${row('portlog', d.portLog.length)}${row('workdone', weekJobs())}${row('permits', d.permits.length)}${row('certs', d.certificates.length, certAlerts())}${row('rest', 0, restWarnings())}${row('crew')}</nav>
     <nav class="group">${row('logbook')}${row('trash')}</nav>
     ${lists ? `<section class="lists">${lists}</section>` : ''}
     <button type="button" class="new-list" data-act="newList">${icon('plus')}<span>New List</span></button>
@@ -2192,6 +2196,7 @@ function render() {
       case 'rest': html = restView(r.id); break;
       case 'crew': html = crewView(r.id); break;
       case 'permits': html = permitsView(); break;
+      case 'certs': html = certsView(); break;
       case 'workdone': html = workDoneView(); break;
       default: html = homeView();
     }
@@ -2892,6 +2897,165 @@ function bulkTrash() {
   toast(`${ids.length} moved to Trash`, () => store.batch(() => ids.forEach((id) => store.restoreTask(id))));
 }
 
+// ---------- certificates ----------
+
+const CERT_LABEL = { expired: 'Expired', overdue: 'Survey overdue', due: 'Due', soon: 'Due in 3 months', valid: 'Valid', perm: 'Permanent', none: 'No date yet' };
+
+function certAlerts() {
+  const today = store.today();
+  const notice = +data().settings.certNotice || 30;
+  return data().certificates.filter((c) => ['expired', 'overdue', 'due'].includes(certStatus(c, today, notice))).length;
+}
+
+function certLine(c, today, notice) {
+  const st = certStatus(c, today, notice);
+  const n = nextDue(c, today);
+  const day = (s) => D.parse(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  let sub;
+  if (st === 'expired') sub = `Expired ${day(c.expiry)}`;
+  else if (n) {
+    const what = n.kind === 'survey' ? 'Survey / endorsement' : 'Expires';
+    sub = `${what} ${day(n.date)}${n.days <= 90 ? ` · ${n.days === 0 ? 'today' : n.days < 0 ? `${-n.days} days ago` : `in ${plural(n.days, 'day')}`}` : ''}`;
+  } else sub = st === 'perm' ? 'Permanent' : `No date yet${c.term ? ` · ${termLabel(c.term)}` : ''}`;
+  const red = ['expired', 'overdue', 'due'].includes(st);
+  return `<button type="button" class="srow cert-row" data-act="certOpen" data-id="${c.id}" data-find="${esc(`${c.ref} ${c.name} ${c.number} ${c.category}`.toLowerCase())}">${icon('cert', red ? 'red' : st === 'soon' ? 'c-amber' : 'c-certs')}<span>${esc(c.name)}<br><span class="small ${red ? 'red' : 'muted'}">${esc(sub)}</span></span>${icon('chevron', 'chev')}</button>`;
+}
+
+function certsView() {
+  const d = data();
+  const today = store.today();
+  const notice = +d.settings.certNotice || 30;
+  let h = topbar('', d.certificates.length ? '<button type="button" class="text-btn" data-act="certShare">Share list</button>' : '') + viewTitle('certs');
+  const importRow = `<label class="srow">${icon('upload', 'c-certs')}<span>${d.certificates.length ? 'Update from Excel' : 'Import the certificate list (Excel)'}<br><span class="muted small">Your company's certificate status sheet, e.g. AD-04</span></span>${icon('chevron', 'chev')}<input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" data-act="importCerts" hidden></label>`;
+  if (!d.certificates.length) {
+    return h + empty('cert', 'No certificates yet', 'Import your certificate list from Excel, or tap + to add one.') + `<div class="card">${importRow}</div>`;
+  }
+  const list = d.certificates; // in the order of the Excel list
+  const attention = list.filter((c) => ['expired', 'overdue', 'due', 'soon'].includes(certStatus(c, today, notice)))
+    .sort((a, b) => (nextDue(a, today)?.date || '').localeCompare(nextDue(b, today)?.date || ''));
+  const noDate = list.filter((c) => certStatus(c, today, notice) === 'none').length;
+  h += `<p class="hint">${plural(list.length, 'certificate')}${noDate ? ` · ${noDate} with no date yet: tap one to fill in its dates` : ''}</p>`;
+  h += `<input type="search" class="in-field cert-find" placeholder="Find a certificate" data-nocaps="1">`;
+  h += `<div class="cert-groups">`;
+  if (attention.length) h += `<h2 class="section">Needs attention</h2><div class="card">${attention.map((c) => certLine(c, today, notice)).join('')}</div>`;
+  const cats = [];
+  for (const c of list) { const k = c.category || 'Other'; let g = cats.find((x) => x.k === k); if (!g) cats.push(g = { k, list: [] }); g.list.push(c); }
+  S.certOpen = S.certOpen || new Set();
+  for (const g of cats) {
+    const open = S.certOpen.has(g.k);
+    h += `<div class="cert-cat"><button type="button" class="section cert-head" data-act="certCat" data-cat="${esc(g.k)}">${icon(open ? 'chevronDown' : 'chevron', 'c-muted')}<span>${esc(g.k)}</span><span class="count">${g.list.length}</span></button>
+      <div class="card" ${open ? '' : 'data-closed="1" hidden'}>${g.list.map((c) => certLine(c, today, notice)).join('')}</div></div>`;
+  }
+  h += `</div><div class="card">${importRow}
+    <button type="button" class="srow" data-act="certNotice">${icon('bell', 'c-muted')}<span>To-do starts before the date<br><span class="muted small">${plural(notice, 'day')} before</span></span>${icon('chevron', 'chev')}</button></div>
+    <p class="hint">Each certificate with an expiry or survey date puts a to-do on your list (“Renew …”), starting ${plural(notice, 'day')} before, with the date as its deadline. Updating from Excel never wipes dates you filled in here.</p>`;
+  return h;
+}
+
+function openCert(id) {
+  const old = id ? store.cert(id) : null;
+  const c = old ? { ...old } : { name: '', number: '', term: '', category: '', issued: null, expiry: null, survey: null, remarks: '', office: '' };
+  const val = (k) => esc(c[k] || '');
+  const html = () => `<div class="sheet-bar"><button type="button" class="text-btn" data-x="cancel">Cancel</button><span class="sheet-title">${old ? 'Certificate' : 'New Certificate'}</span><button type="button" class="text-btn strong" data-x="save">Save</button></div>
+    <textarea class="in-field ce-name" rows="2" placeholder="Certificate, e.g. Cargo Ship Safety Equipment">${val('name')}</textarea>
+    <div class="card lcard">
+      <label class="lf"><span class="lf-label">Certificate no.</span><input class="ce-number" value="${val('number')}" data-nocaps="1"></label>
+      <label class="lf"><span class="lf-label">Issued</span><input type="date" class="ce-issued" value="${val('issued')}"></label>
+      <label class="lf"><span class="lf-label">Expires</span><input type="date" class="ce-expiry" value="${val('expiry')}"></label>
+      <label class="lf"><span class="lf-label">Survey / endorsement due</span><input type="date" class="ce-survey" value="${val('survey')}"></label>
+      <label class="lf"><span class="lf-label">Term</span><input class="ce-term" value="${val('term')}" placeholder="e.g. 5-yr, 1-yr, Permanent" data-nocaps="1"></label>
+      <label class="lf"><span class="lf-label">Category</span><input class="ce-category" value="${val('category')}" placeholder="e.g. SOLAS"></label>
+    </div>
+    <p class="hint ce-hint"></p>
+    <textarea class="in-field ce-remarks" rows="2" placeholder="Remarks">${val('remarks')}</textarea>
+    ${c.office ? `<p class="hint"><b>Office remarks:</b> ${esc(c.office)}</p>` : ''}
+    ${old ? `<div class="card"><button type="button" class="srow danger" data-x="del">${icon('trash')}<span>Delete certificate</span></button></div>` : ''}`;
+  const read = (el) => { for (const k of ['name', 'number', 'issued', 'expiry', 'survey', 'term', 'category', 'remarks']) c[k] = el.querySelector(`.ce-${k}`).value.trim() || (['issued', 'expiry', 'survey'].includes(k) ? null : ''); };
+  openSheet({
+    cls: 'editor',
+    html: html(),
+    mount: (el, sh) => {
+      const hint = () => {
+        read(el);
+        const guess = expiryFromTerm(c.issued, c.term);
+        el.querySelector('.ce-hint').innerHTML = guess && guess !== c.expiry ? `From the term, it would expire on ${esc(D.parse(guess).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))}. <button type="button" class="text-btn" data-x="useExp" data-d="${guess}">Use this</button>` : '';
+      };
+      hint();
+      el.addEventListener('change', (ev) => { if (ev.target.matches('.ce-issued, .ce-term, .ce-expiry')) hint(); });
+      el.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x === 'cancel') return sh.close();
+        if (b.dataset.x === 'useExp') { el.querySelector('.ce-expiry').value = b.dataset.d; return hint(); }
+        if (b.dataset.x === 'del') return confirmSheet('Delete this certificate? Its open to-dos go too.', 'Delete', () => { sh.close(); store.deleteCert(id); toast('Certificate deleted'); });
+        read(el);
+        if (!c.name) return toast('Write the certificate name');
+        sh.close();
+        const patch = { name: store.caps(c.name), number: c.number, issued: c.issued, expiry: c.expiry, survey: c.survey, term: c.term, category: c.category, remarks: c.remarks };
+        if (old) store.updateCert(id, patch); else store.addCert(patch);
+        toast(old ? 'Certificate saved' : 'Certificate added');
+      });
+    },
+  });
+}
+
+function openCertNotice() {
+  const cur = +data().settings.certNotice || 30;
+  const opts = [14, 30, 60, 90];
+  openSheet({
+    html: `<div class="sheet-bar"><span class="sheet-title left">Start the to-do</span><button type="button" class="text-btn" data-x="1">Done</button></div>
+      <div class="card">${opts.map((n) => `<button type="button" class="srow" data-n="${n}">${icon(n === cur ? 'check' : 'clock', n === cur ? 'c-certs' : 'c-muted')}<span>${plural(n, 'day')} before</span></button>`).join('')}</div>`,
+    mount: (el, sh) => el.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-n]');
+      if (!b) return sh.close();
+      store.setSetting('certNotice', +b.dataset.n);
+      store.syncAllCerts();
+      sh.close();
+      toast(`To-dos start ${plural(+b.dataset.n, 'day')} before`);
+    }),
+  });
+}
+
+async function importCertsFile(file) {
+  let sheets;
+  try {
+    const buf = await file.arrayBuffer();
+    if (!isXlsx(buf)) throw new Error(/\.xls$/i.test(file.name) ? 'old excel' : 'not xlsx');
+    sheets = await readXlsxSheets(buf);
+  } catch (err) {
+    return toast(/old excel/.test(err.message) ? 'Save it from Excel as .xlsx first' : 'Could not read that file');
+  }
+  const { certs, other } = readCerts(sheets);
+  if (!certs.length) return toast('No certificates found in that file');
+  const r = store.importCerts(certs, { dryRun: true });
+  const dated = certs.filter((c) => c.expiry || c.survey).length;
+  openSheet({
+    html: `<div class="sheet-bar"><span class="sheet-title left">Import Certificates</span><button type="button" class="text-btn" data-x="1">Cancel</button></div>
+      <p class="hint">${esc(file.name)} · ${plural(certs.length, 'certificate')}${other ? ` · ${other} for other ship types left out` : ''}${dated < certs.length ? `<br>${dated} have dates in the file; fill in the rest on the phone.` : ''}</p>
+      <div class="card imp-prev">${certs.slice(0, 5).map((c) => `<div class="srow"><span><b>${esc(c.name)}</b><br><span class="muted">${esc([c.category, termLabel(c.term), c.expiry && `expires ${c.expiry}`].filter(Boolean).join(' · '))}</span></span></div>`).join('')}</div>
+      <p class="hint">${[r.added && `${r.added} new`, r.updated && `${r.updated} updated`, r.unchanged && `${r.unchanged} already up to date`].filter(Boolean).join(' · ') || 'Nothing to import'}</p>
+      <button type="button" class="imp-go" data-imp="1" ${r.added + r.updated ? '' : 'disabled'}>Import ${plural(r.added + r.updated, 'certificate')}</button>`,
+    mount: (el, sh) => el.addEventListener('click', (ev) => {
+      if (ev.target.closest('[data-x]')) return sh.close();
+      if (!ev.target.closest('[data-imp]')) return;
+      const res = store.importCerts(certs);
+      sh.close();
+      toast([res.added && `${res.added} certificates added`, res.updated && `${res.updated} updated`].filter(Boolean).join(', ') || 'Nothing new');
+      go('certs');
+    }),
+  });
+}
+
+function certListText() {
+  const today = store.today();
+  const notice = +data().settings.certNotice || 30;
+  const day = (s) => (s ? D.parse(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
+  const list = data().certificates.filter((c) => ['expired', 'overdue', 'due', 'soon'].includes(certStatus(c, today, notice)))
+    .sort((a, b) => (nextDue(a, today)?.date || '').localeCompare(nextDue(b, today)?.date || ''));
+  const lines = list.map((c) => { const n = nextDue(c, today); return `- ${c.name}${c.number ? ` (${c.number})` : ''}: ${certStatus(c, today, notice) === 'expired' ? 'EXPIRED' : n.kind === 'survey' ? 'survey / endorsement due' : 'expires'} ${day(n.date)}`; });
+  return `Certificates due within 90 days (${day(today)}):\n${lines.join('\n') || 'None'}`;
+}
+
 // ---- ShipPalm import ----
 
 async function importJobsFile(file) {
@@ -3126,6 +3290,21 @@ const actions = {
   restExport: () => shareFile(restCSV(), `rest-hours-${store.today()}.csv`, 'text/csv'),
   drillAdd: () => openDrill(D.isDate(S.route.id) ? S.route.id : store.today()),
   permitOpen: (b) => openPermit(b.dataset.id),
+  certOpen: (b) => openCert(b.dataset.id),
+  certNotice: () => openCertNotice(),
+  certShare: async () => {
+    const text = certListText();
+    if (BRIDGE?.shareText) return BRIDGE.shareText(text);
+    try { if (navigator.share) { await navigator.share({ text }); return; } } catch (err) { if (err.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(text); toast('List copied. Paste it anywhere.'); } catch { shareFile(text, `certificates-${store.today()}.txt`, 'text/plain'); }
+  },
+  certCat: (b) => {
+    const k = b.dataset.cat;
+    if (S.certOpen.has(k)) S.certOpen.delete(k); else S.certOpen.add(k);
+    const card = b.nextElementSibling;
+    card.hidden = !S.certOpen.has(k);
+    b.querySelector('svg').outerHTML = icon(S.certOpen.has(k) ? 'chevronDown' : 'chevron', 'c-muted');
+  },
   permitStart: () => openPermitStart(),
   wdWeek: (b) => { S.wdDay = D.addDays(wdWeek().start, Number(b.dataset.n)); render(); },
   wdLine: (b) => store.toggleWorkLine(b.dataset.day, b.dataset.key),
@@ -3285,6 +3464,19 @@ function fixField(el, live) {
 }
 
 document.addEventListener('input', (e) => { if (typed(e.target)) fixField(e.target, true); }, true);
+main.addEventListener('input', (e) => {
+  if (!e.target.matches('.cert-find')) return;
+  const q = e.target.value.trim().toLowerCase();
+  for (const cat of main.querySelectorAll('.cert-cat')) {
+    let n = 0;
+    for (const r of cat.querySelectorAll('.cert-row')) { const hit = !q || r.dataset.find.includes(q); r.hidden = !hit; if (hit) n++; }
+    cat.hidden = !!q && !n;
+    const card = cat.querySelector('.card');
+    card.hidden = q ? !n : !!card.dataset.closed && !S.certOpen.has(cat.querySelector('[data-cat]').dataset.cat);
+  }
+  const att = main.querySelector('.cert-groups > .card');
+  if (att) { att.hidden = !!q; att.previousElementSibling.hidden = !!q; }
+});
 document.addEventListener('focusout', (e) => {
   if (typed(e.target) && fixField(e.target, false)) e.target.dispatchEvent(new Event('input', { bubbles: true }));
 }, true);
@@ -3302,6 +3494,10 @@ main.addEventListener('change', (e) => {
   }
   if (e.target.matches('.crew-moor')) store.updateCrew(e.target.dataset.id, { mooring: e.target.checked });
   if (e.target.matches('.crew-st')) store.updateCrew(e.target.dataset.id, { stations: e.target.checked });
+  if (e.target.dataset.act === 'importCerts' && e.target.files[0]) {
+    importCertsFile(e.target.files[0]);
+    e.target.value = '';
+  }
   if (e.target.dataset.act === 'importJobs' && e.target.files[0]) {
     importJobsFile(e.target.files[0]);
     e.target.value = '';
@@ -3316,6 +3512,7 @@ fab.addEventListener('click', () => {
   if (S.route.view === 'checklists') editTemplate();
   else if (S.route.view === 'portlog') openLog(null);
   else if (S.route.view === 'permits') openPermit(null);
+  else if (S.route.view === 'certs') openCert(null);
   else if (S.route.view === 'workdone') openWorkJob(null, wdDefaultDay());
   else if (S.route.view === 'rest') openWork(null, D.isDate(S.route.id) ? S.route.id : store.today());
   else newTask(defaultsForRoute());

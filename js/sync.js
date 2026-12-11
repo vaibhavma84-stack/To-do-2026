@@ -14,9 +14,9 @@
 // ('portLog:<id>¦sof¦<line id>'); also 'crewDays:<who>:<day>' and 'settings:<name>'.
 // A field without its own stamp was last changed when its thing was made.
 
-export const SYNC_ARRAYS = ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog', 'work', 'crew', 'permits', 'workDone', 'workDoneOff'];
+export const SYNC_ARRAYS = ['tasks', 'projects', 'areas', 'tags', 'templates', 'portLog', 'work', 'crew', 'permits', 'workDone', 'workDoneOff', 'certificates'];
 // The settings that belong to the ship's work, not to one phone.
-export const SYNC_SETTINGS = ['permitStart', 'capsWords', 'capsMeanings', 'portChecklists', 'workDoneDaily'];
+export const SYNC_SETTINGS = ['permitStart', 'capsWords', 'capsMeanings', 'portChecklists', 'workDoneDaily', 'certNotice'];
 // Lists inside a thing whose items are synced one by one.
 const LISTS = { portLog: ['sof', 'docs'], tasks: ['checklist'], projects: ['headings'] };
 const SEP = '¦';

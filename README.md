@@ -337,3 +337,13 @@ Word report: the app keeps its header and logo and fills in the new week. The li
 every day (watches, housekeeping, pilot ladder, mooring, hoses, drills) come from the port log
 and drills; tap one to leave it out. Add the jobs done with their photos (4 per job, 2 by 2),
 then tap **Make the Word report** and send or save it. Your report stays on the phone only.
+
+## Certificates
+
+Lists → Certificates → **Import the certificate list (Excel)** and choose the company's
+certificate status workbook (AD-04: both files are read). Certificates only for other ship
+types are left out. Tap a certificate to fill in its number, issue, expiry and survey /
+endorsement dates; from the issue date and term the app offers the expiry. Each date puts a
+“Renew …” to-do on your list 30 days before (change it at the bottom). **Share list** sends
+the certificates due within 90 days. Updating from a newer Excel never wipes dates filled in
+on the phone.
