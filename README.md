@@ -344,6 +344,8 @@ Lists → Certificates → **Import the certificate list (Excel)** and choose th
 certificate status workbook (AD-04: both files are read). Certificates only for other ship
 types are left out. Tap a certificate to fill in its number, issue, expiry and survey /
 endorsement dates; from the issue date and term the app offers the expiry. Each date puts a
-“Renew …” to-do on your list 30 days before (change it at the bottom). **Share list** sends
+“Renew …” to-do on your list 30 days before (change it at the bottom), and the Android app
+gives a notification then and on the day itself, even with the app closed. Importing a newer
+list takes off the certificates no longer in it. **Share list** sends
 the certificates due within 90 days. Updating from a newer Excel never wipes dates filled in
 on the phone.

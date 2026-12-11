@@ -1059,8 +1059,8 @@ export class Store {
   }
 
   // Each certificate's expiry and survey/endorsement go on the to-do list: "Renew X" with the
-  // expiry as its deadline, "X: survey / endorsement" with the survey date, each starting
-  // certNotice days before. They move when the dates change and go (unless started) when a
+  // expiry as its deadline, "X: survey / endorsement" with the survey date, each made
+  // certNotice days before (not earlier, so next year's don't crowd the list). They move when the dates change and go (unless started) when a
   // date is cleared or the certificate deleted. One you trash isn't made again for that date.
   syncCert(id, removing = false) {
     const c = this.cert(id);
@@ -1090,6 +1090,7 @@ export class Store {
           }
           if (t.deadline === sp.date) continue; // done for this date
         }
+        if (when > today) { delete ids[sp.key]; continue; } // made when its time comes (syncAllCerts each day)
         const notes = [c.number && `Certificate no: ${c.number}`, c.office].filter(Boolean).join('\n');
         ids[sp.key] = this.addTask({ title: sp.title, when, deadline: sp.date, notes, tags: ['Certificates'] }).id;
       }
@@ -1097,31 +1098,49 @@ export class Store {
     });
   }
 
-  // From certs.js readCerts. The same certificate (extId) is updated, not added twice; a
-  // blank cell never wipes what was filled in on the phone.
-  importCerts(list, { dryRun = false } = {}) {
-    const res = { added: 0, updated: 0, unchanged: 0 };
+  // From certs.js readCerts. The same certificate is updated, not added twice: found by its
+  // row in the list (extId), or by its reference number when its name was changed. A blank
+  // cell never wipes what was filled in on the phone. With `drop`, certificates from an
+  // earlier list that are no longer in this one are taken off (ones added by hand stay).
+  importCerts(list, { dryRun = false, drop = false } = {}) {
+    const res = { added: 0, updated: 0, unchanged: 0, gone: 0 };
     const FIELDS = ['name', 'ref', 'number', 'category', 'term', 'issued', 'expiry', 'survey', 'office', 'remarks'];
+    const matched = new Set();
+    const byExt = new Set(list.map((x) => x.extId));
+    const find = (x) => {
+      let c = this.data.certificates.find((y) => y.extId && y.extId === x.extId && !matched.has(y.id));
+      if (!c && x.ref) {
+        const same = this.data.certificates.filter((y) => y.ref === x.ref && y.extId && !byExt.has(y.extId) && !matched.has(y.id));
+        if (same.length === 1) c = same[0];
+      }
+      if (c) matched.add(c.id);
+      return c;
+    };
     const run = () => {
       for (const x of list) {
-        const c = this.data.certificates.find((y) => y.extId && y.extId === x.extId);
+        const c = find(x);
         if (!c) {
           res.added++;
           if (!dryRun) this.addCert(Object.fromEntries([...FIELDS, 'extId'].map((k) => [k, x[k] || certDefaults()[k]])));
           continue;
         }
         const patch = Object.fromEntries(FIELDS.filter((k) => x[k] && x[k] !== c[k]).map((k) => [k, x[k]]));
+        if (c.extId !== x.extId) patch.extId = x.extId;
         if (!Object.keys(patch).length) { res.unchanged++; continue; }
         res.updated++;
         if (!dryRun) this.updateCert(c.id, patch);
       }
+      const gone = this.data.certificates.filter((c) => c.extId && !matched.has(c.id) && !byExt.has(c.extId));
+      res.gone = gone.length;
+      if (drop && !dryRun) gone.forEach((c) => this.deleteCert(c.id));
     };
     if (dryRun) run(); else this.batch(run);
     return res;
   }
 
-  // After the reminder lead time changes.
+  // After the reminder lead time changes, and once a day.
   syncAllCerts() {
+    if (!this.data.certificates.length) return;
     this.batch(() => this.data.certificates.forEach((c) => this.syncCert(c.id)));
   }
 

@@ -54,6 +54,8 @@ public class MainActivity extends Activity {
     private static final int REQ_MIC = 2;
     private static final int REQ_SCAN = 3;
     private static final int REQ_SCAN_MANY = 4;
+    private static final int REQ_NOTIFY = 5;
+    private String openOnLoad = null;
 
     private WebView web;
     private WebViewAssetLoader assets;
@@ -102,8 +104,22 @@ public class MainActivity extends Activity {
         });
 
         web.addJavascriptInterface(new Bridge(), "AndroidBridge");
+        openOnLoad = getIntent().getStringExtra("open");
         if (saved != null) web.restoreState(saved);
         else web.loadUrl(START);
+    }
+
+    // A tap on a notification: open that to-do or screen.
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String open = intent.getStringExtra("open");
+        if (open != null && !open.isEmpty()) openInPage(open);
+    }
+
+    private void openInPage(String open) {
+        String js = "window.__open && window.__open(" + JSONObject.quote(open) + ")";
+        runOnUiThread(() -> web.evaluateJavascript(js, null));
     }
 
     @Override
@@ -338,6 +354,23 @@ public class MainActivity extends Activity {
     // ---- What the page can ask of the app ----
 
     private class Bridge {
+        @JavascriptInterface
+        public void setAlerts(String json) {
+            Alerts.schedule(MainActivity.this, json);
+            if (Build.VERSION.SDK_INT >= 33 && json.length() > 2
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread(() -> requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQ_NOTIFY));
+            }
+        }
+
+        // The page is ready: a notification that started the app is opened now.
+        @JavascriptInterface
+        public String takeOpen() {
+            String o = openOnLoad;
+            openOnLoad = null;
+            return o == null ? "" : o;
+        }
+
         @JavascriptInterface
         public boolean speechAvailable() {
             return SpeechRecognizer.isRecognitionAvailable(MainActivity.this);

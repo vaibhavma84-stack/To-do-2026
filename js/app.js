@@ -3033,14 +3033,14 @@ async function importCertsFile(file) {
     html: `<div class="sheet-bar"><span class="sheet-title left">Import Certificates</span><button type="button" class="text-btn" data-x="1">Cancel</button></div>
       <p class="hint">${esc(file.name)} · ${plural(certs.length, 'certificate')}${other ? ` · ${other} for other ship types left out` : ''}${dated < certs.length ? `<br>${dated} have dates in the file; fill in the rest on the phone.` : ''}</p>
       <div class="card imp-prev">${certs.slice(0, 5).map((c) => `<div class="srow"><span><b>${esc(c.name)}</b><br><span class="muted">${esc([c.category, termLabel(c.term), c.expiry && `expires ${c.expiry}`].filter(Boolean).join(' · '))}</span></span></div>`).join('')}</div>
-      <p class="hint">${[r.added && `${r.added} new`, r.updated && `${r.updated} updated`, r.unchanged && `${r.unchanged} already up to date`].filter(Boolean).join(' · ') || 'Nothing to import'}</p>
-      <button type="button" class="imp-go" data-imp="1" ${r.added + r.updated ? '' : 'disabled'}>Import ${plural(r.added + r.updated, 'certificate')}</button>`,
+      <p class="hint">${[r.added && `${r.added} new`, r.updated && `${r.updated} updated`, r.unchanged && `${r.unchanged} already up to date`].filter(Boolean).join(' · ') || 'Nothing to import'}${r.gone ? `<br>${plural(r.gone, 'certificate')} from your last list ${r.gone === 1 ? 'is' : 'are'} not in this one and will be taken off.` : ''}</p>
+      <button type="button" class="imp-go" data-imp="1" ${r.added + r.updated + r.gone ? '' : 'disabled'}>Import ${plural(r.added + r.updated, 'certificate')}</button>`,
     mount: (el, sh) => el.addEventListener('click', (ev) => {
       if (ev.target.closest('[data-x]')) return sh.close();
       if (!ev.target.closest('[data-imp]')) return;
-      const res = store.importCerts(certs);
+      const res = store.importCerts(certs, { drop: true });
       sh.close();
-      toast([res.added && `${res.added} certificates added`, res.updated && `${res.updated} updated`].filter(Boolean).join(', ') || 'Nothing new');
+      toast([res.added && `${res.added} certificates added`, res.updated && `${res.updated} updated`, res.gone && `${res.gone} taken off`].filter(Boolean).join(', ') || 'Nothing new');
       go('certs');
     }),
   });
@@ -3546,8 +3546,56 @@ applyTheme();
   history.replaceState(null, '', '#/briefing');
   S.route = parseHash();
 })();
+store.syncAllCerts();
 render();
 navigator.storage?.persist?.().catch(() => {});
+
+// ---------- notifications on Android ----------
+// The APK sets Android alarms, so these come even with the app closed: each to-do's reminder,
+// and each certificate's expiry and survey/endorsement, certNotice days (30) before, at 09:00.
+let certDay = store.today();
+function alertList() {
+  const now = Date.now();
+  const at = (day, hm) => { const [h, m] = hm.split(':').map(Number); const d = D.parse(day); d.setHours(h, m, 0, 0); return d.getTime(); };
+  const out = [];
+  for (const t of data().tasks) {
+    if (t.status !== 'open' || t.trashed || !t.when || !t.reminder) continue;
+    out.push({ at: at(t.when, t.reminder), title: t.title || 'To-do', body: t.notes.split('\n')[0] || `Reminder · ${D.timeLabel(t.reminder)}`, open: `task:${t.id}` });
+  }
+  const notice = +data().settings.certNotice || 30;
+  const day = (s2) => D.parse(s2).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  for (const c of data().certificates) {
+    const list = [['expiry', c.expiry, 'expires'], ['survey', c.survey !== c.expiry ? c.survey : null, 'survey / endorsement due']];
+    for (const [, date, what] of list) {
+      if (!D.isDate(date)) continue;
+      out.push({ at: at(D.addDays(date, -notice), '09:00'), title: `Certificate ${what} in ${notice} days`, body: `${c.name}${c.number ? ` (${c.number})` : ''}: ${what} ${day(date)}`, open: 'certs' });
+      out.push({ at: at(date, '09:00'), title: `Certificate ${what} today`, body: `${c.name}${c.number ? ` (${c.number})` : ''}`, open: 'certs' });
+    }
+  }
+  return out.filter((a) => a.at > now).sort((a, b) => a.at - b.at).slice(0, 400);
+}
+let alertsSent = '';
+function pushAlerts() {
+  if (!BRIDGE?.setAlerts) return;
+  const json = JSON.stringify(alertList());
+  if (json === alertsSent) return;
+  alertsSent = json;
+  BRIDGE.setAlerts(json);
+}
+let alertTimer = null;
+store.subscribe(() => { clearTimeout(alertTimer); alertTimer = setTimeout(pushAlerts, 1500); });
+setTimeout(pushAlerts, 1000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || store.today() === certDay) return;
+  certDay = store.today();
+  store.syncAllCerts();
+});
+window.__open = (what) => {
+  if (what === 'certs') return go('certs');
+  const id = String(what).replace(/^task:/, '');
+  if (store.task(id)) openEditor(id);
+};
+{ const o = BRIDGE?.takeOpen?.(); if (o) setTimeout(() => window.__open(o), 300); }
 
 if ('serviceWorker' in navigator && !BRIDGE) {
   navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('Offline mode unavailable', e));

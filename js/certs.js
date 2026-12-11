@@ -99,7 +99,10 @@ export function readCerts(sheets, { shipType = 'gas', dayFirst = true } = {}) {
     if (h < 0) continue;
     const map = columns(sh.rows[h]);
     if (map.ref >= 0 && map.number < 0) { map.number = map.ref; map.ref = -1; }
-    const get = (r, k) => (map[k] >= 0 && r[map[k]] != null ? String(r[map[k]]).replace(/\s+/g, ' ').trim() : '');
+    const get = (r, k) => {
+      const v = map[k] >= 0 && r[map[k]] != null ? String(r[map[k]]).replace(/\s+/g, ' ').trim() : '';
+      return /^[-–—.\s]*$|^n\/?a$/i.test(v) ? '' : v; // "-" and "N/A" are blank
+    };
     let category = '';
     for (const r of sh.rows.slice(h + 1)) {
       const name = get(r, 'name');
@@ -112,9 +115,16 @@ export function readCerts(sheets, { shipType = 'gas', dayFirst = true } = {}) {
       while (seen.has(extId)) extId += '+';
       seen.add(extId);
       const date = (k) => { const v = get(r, k); return v ? parseDate(v, dayFirst) : null; };
+      let expiry = date('expiry');
+      const issued = date('issued');
+      // A 2-digit year typed in Excel (13/07/31) is read as 1931.
+      if (expiry && expiry < '1950' && expiry.slice(0, 4) >= '1930') {
+        const later = `${+expiry.slice(0, 4) + 100}${expiry.slice(4)}`;
+        if (!issued || later > issued) expiry = later;
+      }
       certs.push({
         name, ref, number: get(r, 'number'), category, term: get(r, 'term'),
-        issued: date('issued'), expiry: date('expiry'), survey: date('survey'),
+        issued, expiry, survey: date('survey'),
         office: get(r, 'office'), remarks: get(r, 'remarks'), extId,
       });
     }

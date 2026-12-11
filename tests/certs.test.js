@@ -26,6 +26,8 @@ test('reads the AD-04 layout, leaving out other ship types', () => {
 
 test('terms and status', () => {
   assert.deepEqual(parseTerm('2.5-yr'), { months: 30 });
+  const two = readCerts([{ name: 'x', rows: [sheet.rows[1], ['1', '5.1', '', 'X', 'All Vessels', 'Fixed CO2 weight', '', '10-yr', 'Y', '2021-07-14', '1931-07-13']] }]).certs[0];
+  assert.equal(two.expiry, '2031-07-13'); // 2-digit year read by Excel as 19xx
   assert.deepEqual(parseTerm('Full Tem'), { perm: true });
   assert.equal(expiryFromTerm('2026-12-11', '5-yr'), '2031-12-10');
   assert.equal(certStatus({ expiry: '2026-12-01' }, '2026-12-11'), 'expired');
@@ -47,6 +49,9 @@ test('import makes renewal to-dos and never wipes dates', () => {
   assert.equal(t.title, 'Renew Certificate of Fitness - Liquified Gases');
   assert.equal(t.deadline, '2027-01-05');
   assert.equal(t.when, '2026-12-11');
+  // A date months away makes no to-do yet: it comes 30 days before.
+  s.updateCert(c.id, { survey: '2027-06-01' });
+  assert.equal(s.cert(c.id).todoIds.survey, undefined);
   r = s.importCerts(readCerts([sheet]).certs);
   assert.equal(r.updated + r.added, 0);
   assert.equal(s.cert(c.id).expiry, '2027-01-05');

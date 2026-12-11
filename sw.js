@@ -1,6 +1,6 @@
 // Offline support: keep a copy of the app's files on the phone.
 // Bump VERSION whenever any file changes so phones pick up the new copy.
-const VERSION = 'todo2026-v36';
+const VERSION = 'todo2026-v37';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/store.js', 'js/views.js', 'js/dates.js', 'js/ics.js', 'js/gestures.js', 'js/text.js', 'js/templates.js', 'js/portlog.js', 'js/importer.js', 'js/xlsx.js', 'js/photos.js', 'js/sof.js', 'js/rest.js', 'js/sync.js', 'js/workdone.js', 'js/docx.js', 'js/certs.js',
